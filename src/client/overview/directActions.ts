@@ -88,6 +88,7 @@ export function repositorySyncTargets(
 function writeReason(write: RepoWrite): string {
   switch (write.domain) {
     case 'sync': return 'top.syncing'
+    case 'fetch': return 'fetch.working'
     case 'switch': return 'top.switching'
     case 'branch': return BRANCH_BUSY_KEYS[write.action] ?? 'branch.working'
     case 'tag': return TAG_BUSY_KEYS[write.action] ?? 'tag.working'

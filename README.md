@@ -104,6 +104,12 @@ The DeepSeek Harness interface is shown in Chinese.
   Click the banner to open the graph for the repository changed that turn,
   or choose among matching repositories in the overview.
   Open the Sidebar tab from anywhere with `⌘⇧G` / `Ctrl+Shift+G`, and press it again to slide back to the conversation.
+- **Remote fetch.** While the VCS tab is in the focused window,
+  the idle current Git repository checks its remote every three minutes.
+  Opening the overview or tiles checks only a few visible repositories.
+  Use **Fetch** to update remote-tracking refs manually without pulling or pushing.
+  Background fetch never prompts.
+  Use manual fetch for remotes that need a credential helper or custom SSH configuration.
 - **One-click sync.** The button beside the Git branch shows ahead/behind counts;
   clicking it fetches the upstream, then fast-forwards or pushes.
   A diverged branch, a fast-forward that would overwrite local edits, or a branch
@@ -156,8 +162,8 @@ The DeepSeek Harness interface is shown in Chinese.
   Before applying, the Host checks that the stash applies cleanly; a conflict,
   unstaged changes it would overwrite, or untracked files already in place leave everything untouched,
   and a conflicting stash can be recovered on a new branch at its base instead.
-- **Writes stay explicit.** Writes start from a worktree, staging, sync, branch,
-  remote-branch, tag, commit, or stash action.
+- **Working files, local branches, and upstream changes stay explicit.** Operations on them start from a worktree,
+  staging, sync, branch, remote-branch, tag, commit, or stash action.
   A conflicting merge, pull, pick, revert, drop, or rebase is aborted, and a stash
   that would conflict is not applied; pushes and remote deletions never force anything.
   Jujutsu snapshots the working copy on manual refresh or after an Agent turn with changes.

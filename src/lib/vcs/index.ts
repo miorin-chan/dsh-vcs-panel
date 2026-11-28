@@ -16,6 +16,7 @@ import type { Context } from '@deepseek-ai/cordis'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../activity.js'
 import type { DiffComparison } from '../diff.js'
+import type { FetchMode } from '../fetch.js'
 import type { Limiter, OverviewRepository, UnlistedRoots } from '../overview.js'
 import type { JjRef } from '../jujutsu.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../stash-types.js'
@@ -277,7 +278,10 @@ export interface VcsBackend {
   /** Run one index write with history recording around it. */
   aroundHistoryWrite?<T>(root: string, signal: AbortSignal, write: () => Promise<T>): Promise<T>
   /** Sync the checked-out branch with its upstream. */
-  sync?(root: string, signal: AbortSignal): Promise<SyncAnswer>
+  sync?(root: string, signal: AbortSignal, onFetch?: (remote: string) => void): Promise<SyncAnswer>
+  /** Select and fetch one configured remote without integrating its commits. */
+  fetchRemote?(root: string, requested: string | undefined, signal: AbortSignal): Promise<string | undefined>
+  fetch?(root: string, remote: string, mode: FetchMode, signal: AbortSignal): Promise<void>
   /** Local branches a switch can target. */
   branches?(root: string, signal: AbortSignal): Promise<BranchListing>
   /** Remotes a tag can be pushed to. */

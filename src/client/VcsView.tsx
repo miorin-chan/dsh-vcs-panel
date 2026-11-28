@@ -65,6 +65,8 @@ import { WorktreeDialog } from './WorktreeDialog.jsx'
 import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
 import { useRepoActions } from './useRepoActions.js'
 import { useVcsWatch } from './useVcsWatch.js'
+import { useAutoFetch } from './useAutoFetch.js'
+import { FetchDialog } from './FetchDialog.jsx'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
 import { onPanelCommand } from './commands.js'
 import type { FilterId, PointerView } from './overview/model.js'
@@ -339,6 +341,10 @@ export function VcsView({
   const [manual, setManual] = useState<Revisions>(INITIAL_REVISIONS)
   const [background, setBackground] = useState<Revisions>(INITIAL_REVISIONS)
   const [overviewWriteRevision, setOverviewWriteRevision] = useState(0)
+  const [fetchUpdates, setFetchUpdates] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const onFetched = useCallback((repo: string) => {
+    setFetchUpdates(previous => new Map(previous).set(repo, (previous.get(repo) ?? 0) + 1))
+  }, [])
   const [settledRepositoriesKey, setSettledRepositoriesKey] = useState<string | null>(null)
   const [settledHistoryKey, setSettledHistoryKey] = useState<string | null>(null)
   const [detailInteracting, setDetailInteracting] = useState(false)
@@ -426,7 +432,8 @@ export function VcsView({
   const statusReadPathsKey = tileAnchorActions && state.repo !== null && !statusPaths.includes(state.repo)
     ? JSON.stringify([state.repo, ...statusPaths]) : statusPathsKey
   const statusScope = JSON.stringify([sessionId, state.repo, manual.working, statusReadPathsKey])
-  const statusKey = JSON.stringify([statusScope, background.working])
+  const fetchRevision = state.repo === null ? 0 : fetchUpdates.get(state.repo) ?? 0
+  const statusKey = JSON.stringify([statusScope, background.working, fetchRevision])
   const graphRevision = turnGraph?.sessionId === sessionId ? turnGraph.revision : 0
   const repositoriesScope = JSON.stringify([sessionId, manual.repositories, graphRevision])
   const repositoriesKey = JSON.stringify([repositoriesScope, background.repositories])
@@ -451,7 +458,7 @@ export function VcsView({
   const historyWorktrees = useMemo<string[]>(() => parseJson<string[]>(historyPathsKey), [historyPathsKey])
   const historyScope = JSON.stringify([state.repo, state.ref, state.ref === 'all' ? [] : historyWorktrees])
   const historyReadScope = JSON.stringify([sessionId, historyScope, manual.history, snapshots ? statusPathsKey : null])
-  const historyKey = JSON.stringify([historyReadScope, background.history])
+  const historyKey = JSON.stringify([historyReadScope, background.history, fetchRevision])
   const revision = manual.working
   const historyKeyRef = useRef(historyKey)
   historyKeyRef.current = historyKey
@@ -725,6 +732,7 @@ export function VcsView({
     t,
     locale,
     refresh,
+    onFetched,
     onWorktreeChange,
     resetReadingForNewHead,
     setNotice,
@@ -916,6 +924,7 @@ export function VcsView({
     reloadKey: JSON.stringify([sessionId, manual.repositories, background.repositories, manual.history, manual.working, overviewWriteRevision]),
     repo: state.repo,
     repoKey: JSON.stringify([state.repo, background.history, background.working]),
+    fetchUpdates,
   })
   const overviewCwd = repositories.cwd ?? overviewData.cwd ?? null
   const overviewViews = useMemo(
@@ -929,7 +938,7 @@ export function VcsView({
   const tileHistories = useTileHistories(
     api, tilePaths, state.tiled, JSON.stringify([sessionId, manual.history, background.history, overviewWriteRevision,
       allScope ? manual.repositories : null]),
-    waitingForSnapshots,
+    waitingForSnapshots, fetchUpdates,
   )
   const skeletons = useMemo(() => {
     const result = new Map<string, ReturnType<typeof buildSkeleton>>()
@@ -1417,6 +1426,20 @@ export function VcsView({
     return () => { controller.abort() }
   }, [api, historyKey, historyReadScope, historyWorktrees, repositoryReady, state.repo, state.ref, validHistoryRange, waitingForRepositories, waitingForSnapshots])
 
+  const currentGitRepo = repositoryReady && !allScope && repoInfo.vcs === 'git' ? state.repo : null
+  const onWatchReconnect = useAutoFetch({
+    api,
+    visible: visible && sessionRef.current === sessionId,
+    current: currentGitRepo,
+    currentBusy: actions.repoBusy || refreshing !== null || actions.dialog?.domain === 'fetch',
+    repositories: repositories.status === 'ready' ? repositories.list : null,
+    layout: state.tiled ? 'tiled' : overviewOpen ? 'overview' : null,
+    layoutReady: measured && (state.tiled || overviewPresentation === 'open'),
+    openingDelay: reducedMotion() ? 0 : OVERVIEW_SLIDE_MS,
+    rootRef,
+    isRepoWriting: actions.isRepoWriting,
+    onFetched,
+  })
   useVcsWatch({
     api,
     repo: repositoryReady ? state.repo : null,
@@ -1429,6 +1452,7 @@ export function VcsView({
     history: activityBusy || repositoryReady && validHistoryRange && settledHistoryKey !== historyKey,
     activity: activityBusy,
     onRefresh: refreshInBackground,
+    onReconnect: onWatchReconnect,
   })
 
   // A different Session may reuse this component instance; reload its state.
@@ -1452,6 +1476,7 @@ export function VcsView({
     resetDirectories()
     setSingleView('timeline')
     setNotices(new Map())
+    setFetchUpdates(new Map())
     setRepositoryManagement(null)
     setTurnGraphs([])
     setTurnFilter(false)
@@ -2372,6 +2397,9 @@ export function VcsView({
         refMode={state.ref}
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
+        onFetch={currentGitRepo === null || repoInfo === null ? undefined
+          : restore => { actions.openFetch(currentGitRepo, repoInfo.name, restore) }}
+        fetching={currentGitRepo !== null && actions.inFlight.get(currentGitRepo)?.domain === 'fetch'}
         refreshing={allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'}
         revalidating={Object.values(statuses).some(entry => entry.status === 'refreshing')}
         onSync={() => { void actions.sync() }}
@@ -2437,6 +2465,7 @@ export function VcsView({
             writes={actions.inFlight}
             notices={notices}
             onSync={path => { void actions.syncRepository(path) }}
+            onFetch={actions.openFetch}
             batchSyncing={actions.batchSyncing}
             batchSyncResult={actions.batchSyncResult}
             onBatchSync={(paths, total) => { void actions.syncRepositories(paths, total) }}
@@ -2661,6 +2690,19 @@ export function VcsView({
           remotes={actions.tagRemotes}
           onCancel={actions.cancelDialog}
           onConfirm={actions.confirmDialog}
+          t={t}
+          locale={locale}
+        />
+      ) : actions.dialog.domain === 'fetch' ? (
+        <FetchDialog
+          key={`${sessionId}:${actions.dialog.repo}`}
+          api={api}
+          request={actions.dialog}
+          error={actions.dialogError}
+          busy={actions.dialogWriting}
+          blocked={actions.inFlight.has(actions.dialog.repo) && !actions.dialogWriting}
+          onCancel={actions.cancelDialog}
+          onConfirm={actions.confirmFetch}
           t={t}
           locale={locale}
         />

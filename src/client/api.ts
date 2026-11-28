@@ -446,6 +446,14 @@ export interface RemotesAnswer {
   truncated: boolean
 }
 
+export type FetchRequest = { mode: 'auto' } | { mode: 'manual'; remote?: string }
+
+export interface FetchAnswer {
+  outcome: 'fetched' | 'skipped'
+  remote?: string
+  nextEligibleAt?: number
+}
+
 /** What one sync moved. */
 export interface SyncAnswer {
   upstream: string
@@ -611,6 +619,7 @@ export interface Api {
     worktrees: string[],
     onReady: () => void,
     onInvalidate: (domains: unknown[]) => void,
+    onReconnect?: () => void,
   ): () => void
   /** The discovery configuration of the Session directory. */
   repositoryConfig(signal?: AbortSignal): Promise<RepositoryConfigAnswer>
@@ -644,6 +653,8 @@ export interface Api {
   turn(turn: number, seq?: number | null, signal?: AbortSignal): Promise<unknown>
   /** Bring the checked-out branch level with its upstream. */
   sync(repo: string): Promise<SyncAnswer>
+  /** Fetch Git remote refs without synchronizing the checkout. */
+  fetch(repo: string, request: FetchRequest): Promise<FetchAnswer>
   /** Stage or unstage a file, selected lines, or the files of a group or folder. */
   stage(repo: string, target: StageRequest): Promise<StageAnswer>
   /** Undo or redo the entry currently shown in the working tree toolbar. */
@@ -850,15 +861,21 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
     },
 
     /** Subscribe while the panel is visible. EventSource reconnects after transport failures. */
-    watch(repo, worktree, onReady, onInvalidate) {
+    watch(repo, worktree, onReady, onInvalidate, onReconnect) {
       if (typeof EventSourceImpl !== 'function') {
         onReady()
         return () => {}
       }
       const query = queryString({ sessionId, repo, worktree, client: clientId })
       const source = new EventSourceImpl(`${base}/api/vcs.watch${query}`)
-      source.addEventListener('ready', onReady)
+      let interrupted = false
+      source.addEventListener('ready', () => {
+        onReady()
+        if (interrupted) onReconnect?.()
+        interrupted = false
+      })
       source.addEventListener('error', () => {
+        interrupted = true
         if (source.readyState === EventSourceImpl.CLOSED) onReady()
       })
       source.addEventListener('invalidate', event => {
@@ -942,6 +959,10 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
 
     sync(repo) {
       return post('/api/vcs.sync', { repo })
+    },
+
+    fetch(repo, request) {
+      return post('/api/vcs.fetch', { repo, ...request })
     },
 
     stage(repo, { scope, path, oldPath, fingerprint, lines, files }) {

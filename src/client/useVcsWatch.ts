@@ -59,11 +59,12 @@ export interface VcsWatchOptions {
   activity?: boolean
   /** Run the reads for the domains that settled. */
   onRefresh: (domains: WatchDomain[]) => void
+  onReconnect?: () => void
 }
 
 /** Merge invalidations while reads or writes are in flight, with one trailing batch. */
 export function useVcsWatch({
-  api, repo, vcs, pathsKey, visible, blocked, working, history, repositories, activity = false, onRefresh,
+  api, repo, vcs, pathsKey, visible, blocked, working, history, repositories, activity = false, onRefresh, onReconnect,
 }: VcsWatchOptions): void {
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === 'visible')
   const [queued, setQueued] = useState<WatchQueue | null>(null)
@@ -95,13 +96,13 @@ export function useVcsWatch({
     // The view serializes the selected checkout paths for the subscription scope.
     const paths = JSON.parse(pathsKey) as string[]
     const worktrees = paths.length === 1 && paths[0] === repo ? [] : paths
-    const close = api.watch(repo, worktrees, catchUp, queue)
+    const close = api.watch(repo, worktrees, catchUp, queue, onReconnect)
     window.addEventListener('focus', catchUp)
     return () => {
       close()
       window.removeEventListener('focus', catchUp)
     }
-  }, [active, api, pathsKey, queue, repo, vcs])
+  }, [active, api, onReconnect, pathsKey, queue, repo, vcs])
 
   useEffect(() => {
     if (!active || blocked || queued?.api !== api || queued.scope !== scope) return undefined

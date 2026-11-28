@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "Abrufen…",
+  "fetch.repository": "Änderungen für {name} abrufen…",
+  "fetch.title": "Remote-Änderungen abrufen",
+  "fetch.description": "Aktualisiert die Remote-Tracking-Referenzen für {name}, ohne Änderungen zu mergen oder zu pushen.",
+  "fetch.chooseRemote": "Remote-Repository auswählen",
+  "fetch.action": "Abrufen",
+  "fetch.working": "Änderungen werden abgerufen…",
+  "fetch.fetched": "Änderungen von {remote} abgerufen.",
+  "fetch.skipped": "Es wurde nichts abgerufen.",
   "view.label": "VCS",
   "view.crashed": "Im Versionsverwaltungsfenster ist ein Fehler aufgetreten.",
   "view.crashedHint": "Die Details wurden aufgezeichnet. Versuchen Sie es erneut oder laden Sie die Seite neu, falls es wieder passiert.",
@@ -287,6 +296,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "Dieser Branch hat keinen Upstream zum Synchronisieren.",
   "error.diverged": "Branch und Upstream sind auseinandergelaufen. Führen Sie im Terminal einen Merge oder Rebase aus und synchronisieren Sie dann erneut.",
   "error.pullBlocked": "Der Branch konnte nicht per Fast-Forward aktualisiert werden, meist weil lokale Änderungen überschrieben würden. Committen oder stashen Sie sie und synchronisieren Sie dann erneut.",
+  "error.fetchRefspecUnsupported": "Dieses Remote-Repository ist nicht so konfiguriert, dass nur seine eigenen Branch-Tracking-Referenzen abgerufen werden.",
   "error.remoteFailed": "Das Remote ist nicht erreichbar oder hat die Aktualisierung abgelehnt. Prüfen Sie Netzwerk, Zugangsdaten und Remote-Hooks und synchronisieren Sie dann erneut.",
   "top.switchBranch": "Branch wechseln",
   "top.switchBranchLabel": "Branch wechseln: {branch}",

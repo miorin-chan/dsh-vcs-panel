@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "Buscar…",
+  "fetch.repository": "Buscar alterações de {name}…",
+  "fetch.title": "Buscar alterações remotas",
+  "fetch.description": "Atualiza as referências de acompanhamento remoto de {name} sem mesclar nem enviar alterações.",
+  "fetch.chooseRemote": "Escolha um remoto",
+  "fetch.action": "Buscar",
+  "fetch.working": "Buscando alterações…",
+  "fetch.fetched": "Alterações de {remote} buscadas.",
+  "fetch.skipped": "Nenhuma busca foi feita.",
   "view.label": "VCS",
   "view.crashed": "O painel de controle de versão encontrou um erro.",
   "view.crashedHint": "Os detalhes foram registrados. Tente novamente ou recarregue a página se isso ocorrer de novo.",
@@ -287,6 +296,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "Este branch não tem upstream para sincronizar.",
   "error.diverged": "O branch e seu upstream divergiram. Faça merge ou rebase em um terminal e sincronize novamente.",
   "error.pullBlocked": "Não foi possível fazer avanço rápido do branch, geralmente porque alterações locais seriam sobrescritas. Faça commit ou stash delas e sincronize novamente.",
+  "error.fetchRefspecUnsupported": "Este remoto não está configurado para buscar apenas suas próprias referências de acompanhamento de branches.",
   "error.remoteFailed": "O remoto está inacessível ou recusou a atualização. Verifique a rede, as credenciais e os hooks remotos e sincronize novamente.",
   "top.switchBranch": "Trocar de branch",
   "top.switchBranchLabel": "Trocar de branch: {branch}",

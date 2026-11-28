@@ -465,7 +465,10 @@ export function TiledView({
     ?? null
   const focusedColumn = focused === null ? undefined : columns.find(column => column.view?.path === focused.repo)
   const focusedView = focusedColumn?.view ?? null
-  const notice = notices.get(focused?.repo ?? currentRepo)
+  const noticeRepo = focused?.repo ?? currentRepo
+  const result = notices.get(noticeRepo)
+  // The current repository's explicit Fetch result is announced in the top bar.
+  const notice = result?.domain === 'fetch' && noticeRepo === currentRepo ? undefined : result
 
   const stop = (event: ReactMouseEvent) => { event.stopPropagation() }
 

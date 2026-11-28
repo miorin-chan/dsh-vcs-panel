@@ -32,6 +32,7 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
 | `GET /api/vcs.stash` | `sessionId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
 | `GET /api/vcs.stash-check` | `sessionId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
 | `GET /api/vcs.turn` | `sessionId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`） |
+| `POST /api/vcs.fetch` | JSON `{ sessionId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, nextEligibleAt? }`，时间为 Unix 毫秒 |
 | `POST /api/vcs.sync` | JSON 请求体 `{ sessionId, repo }` | `upstream`、`pulled`、`pushed`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON 请求体 `{ sessionId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
 | `POST /api/vcs.worktree` | JSON `{ sessionId, repo, action: 'create', path, mode?, name?, revision? }` 或 `{ sessionId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
@@ -63,6 +64,24 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
 - Jujutsu 监听 `op_heads/heads`，以操作头标识避免重复通知。
   自动状态请求带 `readOnly=1`，比较按不可变提交 ID 读取。
   Host 在有变更的会话回合结束后为匹配的已选工作区安排快照，隐藏时留待重新订阅。
+
+### 远端抓取的调度
+
+- 客户端只为当前 Git 仓库保留定时检查。
+  页签、文档、窗口焦点、联网状态与仓库写入共同决定是否启动请求；全景和平铺每次进入只取一次可见仓库样本。
+  抓取成功后按目标仓库增量更新状态、历史和全景，不走手动本地刷新的重置路径。
+- Host 按规范化的 Git 公共目录与远端保存成功时间和失败退避，不持久化。
+  成功后三分钟内跳过，失败后依次等待 5、15、30 分钟。
+  自动抓取最多全局两个在途，不排后台队列。
+  同一 Git 存储的写入与抓取串行；已在等待的显式写入优先于新的自动抓取。
+  手动抓取不受新鲜度与退避限制，可复用同目标的在途成功抓取。
+- 自动模式允许 HTTPS 或 SSH，不调用 Git 凭据助手，也不使用自定义 SSH 命令或配置；需要这些配置的远端可手动抓取。
+  抓取只接受将 `refs/heads/` 映射到所选远端跟踪分支的 refspec，保留单分支与排除项，
+  不导入标签、不清理引用、不递归子模块。
+  同步仍以实时抓取后的差距作决定。
+  只有使用标准通配 refspec 的同步抓取给该远端续期，单分支拉取不续期。
+- 自动请求在成为在途抓取之前可取消。获准启动后取 Host 生命周期，供同一仓库其他观察者复用。
+  `FETCH_HEAD` 的修改时间仍只用于显示最近一次抓取的迹象，不参与调度。
 
 ### 输入校验与路径边界
 
@@ -108,8 +127,8 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
   Git 侧再包 `:(literal)` pathspec，Jujutsu 侧用 `file:"..."` fileset。
   提交 ID 先做 7–64 位十六进制校验；Git 再经 `rev-parse --verify <sha>^{commit}` 解析，
   Jujutsu 仅接受 `@` 或十六进制 ID。
-- **写请求栅栏**：`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、`vcs.commit-op`、
-  `vcs.stash`、`vcs.stage` 与 `vcs.stage-history` 的写入只接受 `POST`，
+- **写请求栅栏**：`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、
+  `vcs.commit-op`、`vcs.stash`、`vcs.stage` 与 `vcs.stage-history` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
   请求体中的 `sessionId` 与 `repo` 再走与读取相同的会话与仓库白名单。

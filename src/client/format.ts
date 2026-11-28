@@ -284,6 +284,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   diverged: 'error.diverged',
   'pull-blocked': 'error.pullBlocked',
   'remote-failed': 'error.remoteFailed',
+  'fetch-refspec-unsupported': 'error.fetchRefspecUnsupported',
   'switch-blocked': 'error.switchBlocked',
   'switch-failed': 'error.switchFailed',
   'branch-invalid': 'error.branchInvalid',

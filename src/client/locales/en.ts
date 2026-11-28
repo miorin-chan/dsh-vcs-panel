@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "Fetch…",
+  "fetch.repository": "Fetch {name}…",
+  "fetch.title": "Fetch remote changes",
+  "fetch.description": "Update remote-tracking refs for {name} without merging or pushing.",
+  "fetch.chooseRemote": "Choose a remote",
+  "fetch.action": "Fetch",
+  "fetch.working": "Fetching…",
+  "fetch.fetched": "Fetched from {remote}.",
+  "fetch.skipped": "No fetch was performed.",
   "view.label": "VCS",
   "view.crashed": "The VCS panel ran into an error.",
   "view.crashedHint": "The failure was recorded. Try again, or reload the page if it comes back.",
@@ -287,6 +296,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "This branch has no upstream to sync with.",
   "error.diverged": "The branch and its upstream have diverged. Merge or rebase in a terminal, then sync again.",
   "error.pullBlocked": "The branch could not be fast-forwarded, usually because local changes would be overwritten. Commit or stash them, then sync again.",
+  "error.fetchRefspecUnsupported": "This remote is not configured to fetch only its own branch-tracking refs.",
   "error.remoteFailed": "The remote could not be reached or did not accept the update. Check the network, credentials, and remote hooks, then sync again.",
   "top.switchBranch": "Switch branch",
   "top.switchBranchLabel": "Switch branch: {branch}",

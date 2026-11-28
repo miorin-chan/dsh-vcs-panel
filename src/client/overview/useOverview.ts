@@ -40,6 +40,8 @@ export interface UseOverviewOptions {
   /** The current repository and a key that changes when only it should be read again. */
   repo: string | null
   repoKey: string
+  /** Fetch updates by repository, including those outside the active timeline. */
+  fetchUpdates: ReadonlyMap<string, number>
 }
 
 function isAbort(error: unknown): boolean {
@@ -66,18 +68,19 @@ function mergeRepository(data: OverviewData, line: RepositoryLine): OverviewData
  * @param options - when to read.
  * @returns the data so far.
  */
-export function useOverview(api: Api, { active, reloadKey, repo, repoKey }: UseOverviewOptions): OverviewData {
+export function useOverview(api: Api, { active, reloadKey, repo, repoKey, fetchUpdates }: UseOverviewOptions): OverviewData {
   const [data, setData] = useState<OverviewData>(EMPTY)
   // The full read that finished last, and the current repository's key when it started.
   const [loaded, setLoaded] = useState<{ reloadKey: string, repoKey: string } | null>(null)
-  const repoKeyRef = useRef(repoKey)
-  repoKeyRef.current = repoKey
+  const readInputs = useRef({ repoKey, fetchUpdates })
+  readInputs.current = { repoKey, fetchUpdates }
+  const readFetchUpdates = useRef<ReadonlyMap<string, number>>(new Map())
 
   useEffect(() => {
     if (!active || loaded?.reloadKey === reloadKey) return undefined
     const controller = new AbortController()
     // A change that lands while this read runs is read again afterwards.
-    const startedWith = repoKeyRef.current
+    const startedWith = readInputs.current
     const seen = new Set<string>()
     setData(previous => ({ ...previous, status: 'loading', error: null }))
     const apply = (line: OverviewLine) => {
@@ -97,7 +100,8 @@ export function useOverview(api: Api, { active, reloadKey, repo, repoKey }: UseO
     }
     api.overview(apply, { signal: controller.signal }).then(() => {
       if (controller.signal.aborted) return
-      setLoaded({ reloadKey, repoKey: startedWith })
+      readFetchUpdates.current = startedWith.fetchUpdates
+      setLoaded({ reloadKey, repoKey: startedWith.repoKey })
       setData(previous => previous.status === 'loading' ? { ...previous, status: 'ready' } : previous)
     }, error => {
       if (controller.signal.aborted || isAbort(error)) return
@@ -109,24 +113,29 @@ export function useOverview(api: Api, { active, reloadKey, repo, repoKey }: UseO
   }, [active, api, reloadKey])
 
   useEffect(() => {
-    if (!active || repo === null || loaded === null || loaded.reloadKey !== reloadKey || loaded.repoKey === repoKey) return undefined
+    if (!active || loaded === null || loaded.reloadKey !== reloadKey) return undefined
+    const paths = new Set([...fetchUpdates].filter(([path, revision]) => readFetchUpdates.current.get(path) !== revision).map(([path]) => path))
+    if (repo !== null && loaded.repoKey !== repoKey) paths.add(repo)
+    if (paths.size === 0) return undefined
     const controller = new AbortController()
     // Wait for a burst of changes to settle before rereading.
     const timer = setTimeout(() => {
-      api.overview(line => {
+      void Promise.all([...paths].map(path => api.overview(line => {
         if (controller.signal.aborted) return
-        if ((line.type === 'repository' && line.repository.path === repo) || (line.type === 'error' && line.path === repo)) {
+        if ((line.type === 'repository' && line.repository.path === path) || (line.type === 'error' && line.path === path)) {
           setData(previous => mergeRepository(previous, line))
         }
-      }, { repo, signal: controller.signal }).then(() => {
-        if (!controller.signal.aborted) setLoaded(previous => previous === null ? previous : { ...previous, repoKey })
-      }, () => {})
+      }, { repo: path, signal: controller.signal }).catch(() => {}))).then(() => {
+        if (controller.signal.aborted) return
+        readFetchUpdates.current = fetchUpdates
+        if (loaded.repoKey !== repoKey) setLoaded(previous => previous === null ? previous : { ...previous, repoKey })
+      })
     }, 400)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [active, api, loaded, reloadKey, repo, repoKey])
+  }, [active, api, fetchUpdates, loaded, reloadKey, repo, repoKey])
 
   return data
 }

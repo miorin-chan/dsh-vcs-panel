@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "Obtener…",
+  "fetch.repository": "Obtener cambios de {name}…",
+  "fetch.title": "Obtener cambios remotos",
+  "fetch.description": "Actualiza las referencias de seguimiento remoto de {name} sin fusionar ni enviar cambios.",
+  "fetch.chooseRemote": "Elige un remoto",
+  "fetch.action": "Obtener",
+  "fetch.working": "Obteniendo cambios…",
+  "fetch.fetched": "Se obtuvieron los cambios de {remote}.",
+  "fetch.skipped": "No se obtuvieron cambios.",
   "view.label": "VCS",
   "view.crashed": "El panel de control de versiones encontró un error.",
   "view.crashedHint": "Se registraron los detalles. Reintenta o recarga la página si vuelve a ocurrir.",
@@ -287,6 +296,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "Esta rama no tiene upstream con el que sincronizar.",
   "error.diverged": "La rama y su upstream han divergido. Fusiona o rebasa en una terminal y vuelve a sincronizar.",
   "error.pullBlocked": "No se pudo hacer avance rápido de la rama, normalmente porque se sobrescribirían cambios locales. Haz commit o stash de ellos y vuelve a sincronizar.",
+  "error.fetchRefspecUnsupported": "Este remoto no está configurado para obtener solo sus propias referencias de seguimiento de ramas.",
   "error.remoteFailed": "No se pudo contactar con el remoto o no aceptó la actualización. Revisa la red, las credenciales y los hooks remotos, y vuelve a sincronizar.",
   "top.switchBranch": "Cambiar de rama",
   "top.switchBranchLabel": "Cambiar de rama: {branch}",

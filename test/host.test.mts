@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 
 import { apply, createHandlers, createTurnTracker, normalizeConfig } from '../index.js'
 import { OVERVIEW_GRAPH_MAX } from '../lib/overview.js'
+import { createFetchSchedule } from '../lib/fetch-schedule.js'
 import { GitBackend } from '../lib/vcs/git.js'
 import { parseGitWorktrees } from '../lib/worktrees.js'
 
@@ -1803,6 +1804,7 @@ test('worktree selection refuses stale and foreign roots, escapes, and every wri
 
   const before = [git(source, ['symbolic-ref', 'HEAD']), git(linked, ['symbolic-ref', 'HEAD'])]
   for (const [handler, path, body] of [
+    [handlers.fetch, '/api/vcs.fetch', { mode: 'manual' }],
     [handlers.sync, '/api/vcs.sync', {}],
     [handlers.switchBranch, '/api/vcs.switch', { branch: 'topic/preview' }],
     [handlers.branchOp, '/api/vcs.branch', { action: 'rename', branch: 'main', name: 'renamed' }],
@@ -3173,6 +3175,7 @@ test('apply registers every GET and POST route inside the fence and honors enabl
     '/api/vcs.stash',
     '/api/vcs.stash-check',
     '/api/vcs.turn',
+    '/api/vcs.fetch',
     '/api/vcs.sync',
     '/api/vcs.switch',
     '/api/vcs.branch',
@@ -3187,7 +3190,7 @@ test('apply registers every GET and POST route inside the fence and honors enabl
       .flatMap(r => r.methods.map(method => `${method} ${r.path}`)).sort(),
     [`GET ${REPOSITORY_CONFIG_ROUTE}`, `GET ${REPOSITORY_PREVIEW_ROUTE}`, `POST ${REPOSITORY_CONFIG_ROUTE}`],
   )
-  const writePaths = new Set(['/api/vcs.sync', '/api/vcs.switch', '/api/vcs.branch', '/api/vcs.tag', '/api/vcs.commit-op', '/api/vcs.worktree', '/api/vcs.stage', '/api/vcs.stage-history'])
+  const writePaths = new Set(['/api/vcs.fetch', '/api/vcs.sync', '/api/vcs.switch', '/api/vcs.branch', '/api/vcs.tag', '/api/vcs.commit-op', '/api/vcs.worktree', '/api/vcs.stage', '/api/vcs.stage-history'])
   for (const registered of routes) {
     if (registered.path === '/api/vcs.stash') {
       assert.deepEqual(registered.methods, ['GET', 'POST'])
@@ -3214,6 +3217,18 @@ test('apply registers every GET and POST route inside the fence and honors enabl
     )),
     error => error.name === 'AbortError',
   )
+  const fetchRoute = routes.find(r => r.path === '/api/vcs.fetch')
+  const fetchRequest = mode => new Request('http://127.0.0.1/api/vcs.fetch', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId: 's-main', repo: mainPath, mode }),
+    signal: left.signal,
+  })
+  await assert.rejects(fetchRoute.fetch(fetchRequest('auto')), { name: 'AbortError' })
+  const manualFetch = await fetchRoute.fetch(fetchRequest('manual'))
+  assert.equal(manualFetch.status, 400)
+  assert.match((await manualFetch.json()).error.message, /configured remote/u)
+
   const syncRoute = routes.find(r => r.path === '/api/vcs.sync')
   const syncResponse = await syncRoute.fetch(new Request('http://127.0.0.1/api/vcs.sync', {
     method: 'POST',
@@ -4899,7 +4914,7 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
   assert.equal(git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)']), refsBefore)
 })
 
-// Sync ----------------------------------------------------------------------
+// Fetch and sync -------------------------------------------------------------
 
 /**
  * Build one bare remote with two clones of `main`: `local` is the repository
@@ -4907,7 +4922,7 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
  * @param {string} name - scratch subdirectory.
  * @returns {{ remote: string, local: string, peer: string, sessionId: string, handlers: object }} the fixture.
  */
-function buildSyncFixture(name) {
+function buildSyncFixture(name, overrides = {}) {
   const base = join(fixture.scratch, name)
   const remote = join(base, 'remote.git')
   const seed = join(base, 'seed')
@@ -4930,8 +4945,8 @@ function buildSyncFixture(name) {
   const peer = clone(join(base, 'peer'))
   const sessionId = `s-sync-${name}`
   const syncSessions = new Map([[sessionId, { header: { cwd: local } }]])
-  const syncHandlers = createHandlers(createHost({ sessions: { get: id => syncSessions.get(id) } }))
-  return { remote, local, peer, sessionId, handlers: syncHandlers }
+  const syncHandlers = createHandlers(createHost({ sessions: { get: id => syncSessions.get(id) }, ...overrides }))
+  return { remote, local, peer, sessionId, syncSessions, handlers: syncHandlers }
 }
 
 /** Commit one line to `file` in a clone. */
@@ -4956,6 +4971,195 @@ async function postSync(handler, body, headers = { 'content-type': 'application/
   }))
   return { status: response.status, body: await response.json() }
 }
+
+async function postFetch(handler, body, headers = { 'content-type': 'application/json' }) {
+  const response = await handler(new Request('http://127.0.0.1/api/vcs.fetch', {
+    method: 'POST', headers, body: JSON.stringify(body),
+  }))
+  return { status: response.status, body: await response.json() }
+}
+
+test('manual fetch updates only tracking refs, never prunes, and does not throttle explicit sync', async () => {
+  const fixture = buildSyncFixture('fetch-only')
+  const { local, peer, remote, handlers, sessionId } = fixture
+  const body = { sessionId, repo: realpathSync(local) }
+  const before = git(local, ['rev-parse', 'HEAD'])
+  git(local, ['update-ref', 'refs/remotes/origin/stale', before])
+  git(local, ['tag', 'local-tag'])
+  git(local, ['config', 'fetch.prune', 'true'])
+  git(local, ['config', 'remote.origin.pruneTags', 'true'])
+  git(local, ['config', '--add', 'remote.origin.fetch', 'refs/heads/main:refs/heads/unintended'])
+  commitLine(peer, 'incoming.txt', 'from peer\n')
+  git(peer, ['tag', 'remote-tag'])
+  git(peer, ['push', '-q', 'origin', 'main', 'remote-tag'])
+  const incoming = git(remote, ['rev-parse', 'main'])
+  writeFileSync(join(local, 'file.txt'), 'staged\n')
+  git(local, ['add', 'file.txt'])
+  writeFileSync(join(local, 'file.txt'), 'unstaged\n')
+  const index = git(local, ['write-tree'])
+
+  const denied = await postFetch(handlers.fetch, { ...body, mode: 'manual', remote: 'origin' })
+  assert.equal(denied.status, 400)
+  assert.equal(denied.body.error.code, 'fetch-refspec-unsupported')
+  assert.match(denied.body.error.message, /branch tracking refs/u)
+  assert.equal(git(local, ['rev-parse', 'refs/remotes/origin/main']), before)
+  git(local, ['config', '--replace-all', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'])
+  git(local, ['config', '--add', 'remote.origin.fetch', '^refs/heads/excluded'])
+  git(peer, ['push', '-q', 'origin', 'main:excluded'])
+  const fetched = await postFetch(handlers.fetch, { ...body, mode: 'manual', remote: 'origin' })
+  assert.deepEqual([fetched.status, fetched.body.outcome, fetched.body.remote], [200, 'fetched', 'origin'])
+  assert.ok(fetched.body.nextEligibleAt > Date.now())
+  assert.equal(git(local, ['rev-parse', 'refs/remotes/origin/main']), incoming)
+  assert.equal(git(local, ['rev-parse', 'refs/remotes/origin/stale']), before)
+  assert.equal(git(local, ['for-each-ref', '--format=%(refname)', 'refs/remotes/origin/excluded']), '')
+  assert.equal(git(local, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/tags']), 'refs/heads/main\nrefs/tags/local-tag')
+  assert.equal(git(local, ['rev-parse', 'HEAD']), before)
+  assert.equal(git(local, ['write-tree']), index)
+  assert.equal(await readFile(join(local, 'file.txt'), 'utf8'), 'unstaged\n')
+  assert.equal(git(remote, ['rev-parse', 'main']), incoming)
+
+  const fresh = await postFetch(handlers.fetch, { ...body, mode: 'auto' })
+  assert.deepEqual(fresh, { status: 200, body: { ...fetched.body, outcome: 'skipped' } })
+  git(local, ['config', '--replace-all', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'])
+  git(local, ['config', 'fetch.prune', 'false'])
+  git(local, ['config', 'remote.origin.pruneTags', 'false'])
+  commitLine(peer, 'incoming.txt', 'another push\n')
+  git(peer, ['push', '-q', 'origin', 'main'])
+  const sync = await postSync(handlers.sync, body)
+  assert.deepEqual(sync, { status: 200, body: { upstream: 'origin/main', pulled: 2, pushed: 0 } })
+  assert.equal(git(local, ['rev-parse', 'HEAD']), git(remote, ['rev-parse', 'main']))
+})
+
+test('auto selects configured HEAD upstream, shares freshness across worktrees, and never fetches JJ', async () => {
+  const called = []
+  const fixture = buildSyncFixture('fetch-target', { subprocess: {
+    ...fakeSubprocess,
+    spawn(spec) {
+      if (!spec.argv.includes('fetch')) return fakeSubprocess.spawn(spec)
+      called.push(spec)
+      return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {} }
+    },
+  } })
+  const { local, remote, handlers, sessionId, syncSessions } = fixture
+  const body = { sessionId, repo: realpathSync(local), mode: 'auto' }
+  git(local, ['remote', 'set-url', 'origin', 'https://example.test/repository'])
+  git(local, ['remote', 'add', '-t', 'never-fetched', 'other', 'git@example.test:other'])
+  git(local, ['branch', '--unset-upstream'])
+  assert.deepEqual(await postFetch(handlers.fetch, body), { status: 200, body: { outcome: 'skipped' } })
+  assert.equal(called.length, 0)
+
+  git(local, ['config', 'branch.main.remote', 'other'])
+  git(local, ['config', 'branch.main.merge', 'refs/heads/never-fetched'])
+  const sibling = join(dirname(local), 'sibling')
+  git(local, ['worktree', 'add', '-qb', 'sibling', sibling])
+  git(sibling, ['config', 'branch.sibling.remote', 'other'])
+  git(sibling, ['config', 'branch.sibling.merge', 'refs/heads/main'])
+  syncSessions.set('s-fetch-sibling', { header: { cwd: sibling } })
+
+  const first = await postFetch(handlers.fetch, { ...body, remote: 'origin' })
+  assert.deepEqual([first.status, first.body.outcome, first.body.remote], [200, 'fetched', 'other'])
+  assert.equal(called.length, 1)
+  assert.deepEqual(called[0].argv.slice(-4), ['--', 'other', '+refs/heads/never-fetched:refs/remotes/other/never-fetched', '^refs/heads/HEAD'])
+  assert.match(called[0].env.GIT_SSH_COMMAND, /BatchMode=yes/u)
+  assert.equal(called[0].env.GIT_ALLOW_PROTOCOL, 'https:ssh')
+  assert.deepEqual(await postFetch(handlers.fetch, { ...body, repo: realpathSync(sibling), sessionId: 's-fetch-sibling' }),
+    { status: 200, body: { ...first.body, outcome: 'skipped' } })
+
+  mkdirSync(join(local, '.jj'))
+  assert.deepEqual(await postFetch(handlers.fetch, body), { status: 200, body: { outcome: 'skipped' } })
+  assert.equal((await postFetch(handlers.fetch, { ...body, mode: 'manual', remote: 'other' })).status, 400)
+  assert.equal(called.length, 1)
+  assert.equal(git(remote, ['rev-parse', 'main']), git(local, ['rev-parse', 'HEAD']))
+})
+
+test('fetch rejects untrusted request shape, skips unsafe background transports, and reports manual failure', async () => {
+  const fixture = buildSyncFixture('fetch-rejections')
+  const { local, remote, handlers, sessionId } = fixture
+  const body = { sessionId, repo: realpathSync(local) }
+  for (const [input, status, code] of [
+    [{ ...body, mode: 'unknown' }, 400, 'bad-request'],
+    [{ ...body, mode: 'manual', remote: '--all' }, 400, 'bad-request'],
+    [{ ...body, mode: 'manual', remote: remote }, 400, 'bad-request'],
+    [{ ...body, mode: 'manual', worktree: body.repo }, 403, 'forbidden'],
+    [{ ...body, mode: 'manual', repo: plainPath }, 400, 'not-a-repo'],
+  ]) {
+    const denied = await postFetch(handlers.fetch, input)
+    assert.equal(denied.status, status)
+    assert.equal(denied.body.error.code, code)
+  }
+  const crossSite = await postFetch(handlers.fetch, { ...body, mode: 'auto' }, { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' })
+  assert.equal(crossSite.status, 403)
+  const marker = join(dirname(local), 'executed')
+  git(local, ['remote', 'set-url', 'origin', 'https://example.test/repository'])
+  git(local, ['config', 'remote.origin.vcs', 'ssh'])
+  git(local, ['config', 'core.sshCommand', `touch ${marker}`])
+  const skipped = await postFetch(handlers.fetch, { ...body, mode: 'auto' })
+  assert.deepEqual([skipped.status, skipped.body.outcome, skipped.body.remote], [200, 'skipped', 'origin'])
+  assert.ok(skipped.body.nextEligibleAt >= Date.now() + 299_000)
+  await assert.rejects(stat(marker), { code: 'ENOENT' })
+  git(local, ['config', '--unset', 'remote.origin.vcs'])
+  git(local, ['remote', 'set-url', 'origin', join(dirname(local), 'nonexistent')])
+  const failed = await postFetch(handlers.fetch, { ...body, mode: 'manual' })
+  assert.equal(failed.status, 502)
+  assert.equal(failed.body.error.code, 'remote-failed')
+  assert.ok(!JSON.stringify(failed.body).includes(dirname(local)))
+})
+
+test('fetch schedule caps global auto work, reserves explicit writes, and joins overlapping manual requests', async () => {
+  const time = 1000
+  const schedule = createFetchSchedule(() => time)
+  const target = { store: '/one/.git', remote: 'origin', keys: ['/one/.git', '/one'] }
+  const sibling = { ...target, keys: ['/one/.git', '/sibling'] }
+  const other = { store: '/two/.git', remote: 'origin', keys: ['/two/.git'] }
+  const third = { store: '/three/.git', remote: 'origin', keys: ['/three/.git'] }
+  const fail = () => assert.fail('A skipped or joined fetch must not start another command')
+  const firstRelease = Promise.withResolvers<void>()
+  const otherRelease = Promise.withResolvers<void>()
+  const first = schedule.fetch(target, 'auto', () => firstRelease.promise, fail)
+  const second = schedule.fetch(other, 'auto', () => otherRelease.promise, fail)
+  assert.deepEqual(await schedule.fetch(sibling, 'auto', fail, fail), { outcome: 'skipped', remote: 'origin' })
+  assert.deepEqual(await schedule.fetch(third, 'auto', fail, fail), { outcome: 'skipped', remote: 'origin' })
+  const manual = schedule.fetch(sibling, 'manual', fail, fail)
+  const writer = schedule.beginWrite(sibling.keys)!
+  assert.equal(schedule.beginWrite(target.keys), undefined)
+  let ready = false
+  void writer.ready.then(() => { ready = true })
+  const anotherRemote = { ...sibling, remote: 'other' }
+  otherRelease.resolve()
+  await second
+  assert.equal(ready, false)
+  assert.deepEqual(await schedule.fetch(anotherRemote, 'auto', fail, fail), { outcome: 'skipped', remote: 'other' })
+  firstRelease.resolve()
+  assert.deepEqual(await first, { outcome: 'fetched', remote: 'origin', nextEligibleAt: time + 180_000 })
+  assert.deepEqual(await manual, await first)
+  await writer.ready
+  assert.equal(ready, true)
+  assert.deepEqual(await schedule.fetch(anotherRemote, 'auto', fail, fail), { outcome: 'skipped', remote: 'other' })
+  writer.release()
+  assert.equal((await schedule.fetch(anotherRemote, 'auto', async () => {}, fail)).outcome, 'fetched')
+})
+
+test('fetch schedule backs off failures 5, 15, then 30 minutes and resets after successful manual retry', async () => {
+  let now = 1000
+  const schedule = createFetchSchedule(() => now)
+  const target = { store: '/one/.git', remote: 'origin', keys: ['/one/.git'] }
+  const fail = () => assert.fail('A throttled fetch must not start another command')
+  const failure = async () => { throw new Error('timed out') }
+  for (const minutes of [5, 15, 30, 30]) {
+    const nextEligibleAt = now + minutes * 60_000
+    const expected = { outcome: 'skipped', remote: 'origin', nextEligibleAt }
+    assert.deepEqual(await schedule.fetch(target, 'auto', failure, fail), expected)
+    now = nextEligibleAt - 1
+    assert.deepEqual(await schedule.fetch(target, 'auto', fail, fail), expected)
+    now += 1
+  }
+  const running = schedule.fetch(target, 'auto', failure, fail)
+  const manual = schedule.fetch(target, 'manual', async () => {}, fail)
+  assert.equal((await running).outcome, 'skipped')
+  assert.deepEqual(await manual, { outcome: 'fetched', remote: 'origin', nextEligibleAt: now + 180_000 })
+  now += 180_000
+  assert.equal((await schedule.fetch(target, 'auto', failure, fail)).nextEligibleAt, now + 300_000)
+})
 
 test('sync pushes commits the upstream lacks, then fast-forwards commits it gained, then reports level', async () => {
   const sync = buildSyncFixture('sync-flow')

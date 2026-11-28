@@ -40,6 +40,7 @@ export interface IconButtonProps {
   children?: ReactNode
   onClick?: MouseEventHandler<HTMLButtonElement>
   disabled?: boolean
+  tabIndex?: number
   /** Unavailable, but still focusable so its explanation can be read. */
   ariaDisabled?: boolean
   /** Ignore clicks while work runs, keeping focus and full contrast. */
@@ -129,12 +130,13 @@ export function Button({ children, onClick, disabled = false, title, className =
  * button ignores clicks while its work runs but keeps focus and full contrast
  * (`aria-disabled` rather than `disabled`).
  */
-export function IconButton({ label, children, onClick, disabled = false, ariaDisabled = false, busy = false, title, pressed, description, className = '' }: IconButtonProps) {
+export function IconButton({ label, children, onClick, disabled = false, tabIndex, ariaDisabled = false, busy = false, title, pressed, description, className = '' }: IconButtonProps) {
   return (
     <button
       type="button"
       className={`vcs-icon-button ${className}`.trim()}
       aria-label={label}
+      tabIndex={tabIndex}
       aria-pressed={pressed}
       aria-description={description}
       aria-busy={busy ? 'true' : undefined}
@@ -333,6 +335,45 @@ export function RefreshIcon() {
 }
 
 /** Two arrows chasing each other: the branch and its upstream trading commits. */
+interface FetchButtonProps {
+  t: Translate
+  label?: string
+  blocked?: boolean
+  busy?: boolean
+  tabIndex?: number
+  onFetch: (restore: () => void) => void
+}
+
+export function FetchButton({ t, label = t('fetch.open'), blocked, busy, tabIndex, onFetch }: FetchButtonProps) {
+  const reason = busy ? t('fetch.working') : blocked ? t('error.busy') : undefined
+  return (
+    <IconButton
+      className="vcs-fetch-button"
+      label={label}
+      title={reason}
+      description={reason}
+      busy={busy}
+      ariaDisabled={blocked}
+      tabIndex={tabIndex}
+      onClick={event => {
+        event.stopPropagation()
+        const opener = event.currentTarget
+        onFetch(() => { opener.focus({ preventScroll: true }) })
+      }}
+    >
+      <FetchIcon />
+    </IconButton>
+  )
+}
+
+function FetchIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.5v7m-3-3 3 3 3-3M2.5 10v3h11v-3" />
+    </svg>
+  )
+}
+
 export function SyncIcon() {
   return (
     <svg className="vcs-icon" viewBox="0 0 16 16" aria-hidden="true">

@@ -495,6 +495,8 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
   const api = createApi('session 1', {
     clientId: 'local-panel',
     EventSourceImpl: class extends EventTarget {
+      static CLOSED = 2
+      readyState = 0
       constructor(url) {
         super()
         this.url = url
@@ -509,8 +511,10 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
     },
   })
   let ready = 0
+  let reconnects = 0
   const invalidations = []
-  const close = api.watch('/repo', ['/tree 1', '/tree 2'], () => { ready += 1 }, domains => invalidations.push(domains))
+  const close = api.watch('/repo', ['/tree 1', '/tree 2'], () => { ready += 1 },
+    domains => invalidations.push(domains), () => { reconnects += 1 })
   const target = new URL(source.url, 'http://127.0.0.1')
   assert.equal(target.pathname, '/api/vcs.watch')
   assert.equal(target.searchParams.get('sessionId'), 'session 1')
@@ -519,10 +523,14 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
   assert.deepEqual(target.searchParams.getAll('worktree'), ['/tree 1', '/tree 2'])
   source.dispatchEvent(new Event('ready'))
   source.dispatchEvent(new Event('ready'))
+  assert.equal(reconnects, 0, 'initial readiness is not a separate auto-fetch trigger')
+  source.dispatchEvent(new Event('error'))
+  source.dispatchEvent(new Event('ready'))
+  assert.equal(reconnects, 1)
   for (const data of ['bad json', '{}', '{"domains":["working"],"origin":"local-panel"}', '{"domains":["history"]}']) {
     source.dispatchEvent(new MessageEvent('invalidate', { data }))
   }
-  assert.equal(ready, 2)
+  assert.equal(ready, 3)
   assert.deepEqual(invalidations, [['history']])
   close()
   assert.equal(source.closed, true)

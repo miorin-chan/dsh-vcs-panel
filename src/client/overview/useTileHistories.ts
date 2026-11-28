@@ -29,7 +29,9 @@ const IDLE: ColumnHistory = Object.freeze({ status: 'idle', commits: [] })
  * @param paused - retain the visible history while a manual snapshot finishes.
  * @returns the reads by repository.
  */
-export function useTileHistories(api: Api, paths: readonly string[], active: boolean, reloadKey: string, paused: boolean): ReadonlyMap<string, ColumnHistory> {
+export function useTileHistories(
+  api: Api, paths: readonly string[], active: boolean, reloadKey: string, paused: boolean, fetchUpdates: ReadonlyMap<string, number>,
+): ReadonlyMap<string, ColumnHistory> {
   const [histories, setHistories] = useState<ReadonlyMap<string, ColumnHistory>>(new Map())
   const loadedRef = useRef(new Map<string, string>())
   const pathsKey = JSON.stringify(paths)
@@ -37,7 +39,8 @@ export function useTileHistories(api: Api, paths: readonly string[], active: boo
   useEffect(() => {
     if (!active || paused) return undefined
     const controller = new AbortController()
-    const wanted = paths.filter(path => loadedRef.current.get(path) !== reloadKey)
+    const revision = (path: string) => `${reloadKey}:${fetchUpdates.get(path) ?? 0}`
+    const wanted = paths.filter(path => loadedRef.current.get(path) !== revision(path))
     let next = 0
     const worker = async () => {
       while (next < wanted.length && !controller.signal.aborted) {
@@ -49,7 +52,7 @@ export function useTileHistories(api: Api, paths: readonly string[], active: boo
         try {
           const answer = await api.log(path, { ref: 'all', limit: COLUMN_PAGE }, controller.signal)
           if (controller.signal.aborted) return
-          loadedRef.current.set(path, reloadKey)
+          loadedRef.current.set(path, revision(path))
           setHistories(previous => new Map(previous).set(path, { status: 'ready', commits: answer.commits }))
         } catch (error) {
           if (controller.signal.aborted || failureOf(error).name === 'AbortError') return
@@ -61,7 +64,7 @@ export function useTileHistories(api: Api, paths: readonly string[], active: boo
     return () => { controller.abort() }
     // pathsKey stands for paths.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, api, pathsKey, reloadKey, paused])
+  }, [active, api, pathsKey, reloadKey, paused, fetchUpdates])
 
   return active ? histories : EMPTY_MAP
 }

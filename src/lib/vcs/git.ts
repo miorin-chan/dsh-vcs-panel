@@ -61,6 +61,8 @@ import { listStashes, readStashDetail, requireStash } from '../stash.js'
 import type { StashCheck, StashDetailAnswer, StashMode, StashRequest, StashResult } from '../stash-types.js'
 import { checkStash, runStashOp } from '../stash-ops.js'
 import { syncGitBranch } from '../sync.js'
+import { fetchGitRemote, selectGitFetchRemote } from '../fetch.js'
+import type { FetchMode } from '../fetch.js'
 import {
   applyIndexPatch, readStagingPatch, requireStagingFiles, requireStagingTarget, selectedIndexPatch,
   staleDiff, stagingSourceFits, stagingUnsupported, updateIndexFiles,
@@ -1219,7 +1221,15 @@ export class GitBackend {
    * @param signal - cancellation.
    * @returns what moved.
    */
-  async sync(root: string, signal: AbortSignal): Promise<SyncAnswer> {
-    return syncGitBranch(this.git, root, signal)
+  async sync(root: string, signal: AbortSignal, onFetch?: (remote: string) => void): Promise<SyncAnswer> {
+    return syncGitBranch(this.git, root, signal, onFetch)
+  }
+
+  fetchRemote(root: string, requested: string | undefined, signal: AbortSignal): Promise<string | undefined> {
+    return selectGitFetchRemote(this.git, root, requested, signal)
+  }
+
+  fetch(root: string, remote: string, mode: FetchMode, signal: AbortSignal): Promise<void> {
+    return fetchGitRemote(this.git, root, remote, mode, signal)
   }
 }

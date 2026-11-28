@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "抓取…",
+  "fetch.repository": "抓取 {name}…",
+  "fetch.title": "抓取远程更新",
+  "fetch.description": "更新 {name} 的远程跟踪引用，不合并或推送。",
+  "fetch.chooseRemote": "选择远程",
+  "fetch.action": "抓取",
+  "fetch.working": "正在抓取…",
+  "fetch.fetched": "已从 {remote} 抓取。",
+  "fetch.skipped": "未执行抓取。",
   "view.label": "版本管理",
   "view.crashed": "版本管理面板遇到了错误。",
   "view.crashedHint": "错误详情已记录。可以重试；若再次出现，请刷新页面。",
@@ -274,6 +283,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "当前分支没有可同步的上游。",
   "error.diverged": "分支与上游已经分叉。请在终端中合并或变基，然后再同步。",
   "error.pullBlocked": "无法快进分支，通常是因为本地改动会被覆盖。请先提交或贮藏这些改动，然后再同步。",
+  "error.fetchRefspecUnsupported": "此远程的抓取配置不局限于它自己的分支跟踪引用。",
   "error.remoteFailed": "无法连接远程，或远程拒绝了更新。请检查网络、凭据与远程钩子，然后再同步。",
   "top.switchBranch": "切换分支",
   "top.switchBranchLabel": "切换分支：{branch}",

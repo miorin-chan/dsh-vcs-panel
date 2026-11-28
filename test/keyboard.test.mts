@@ -3485,6 +3485,99 @@ test('overview rows sync their own repository in place and keep turning until th
   }
 })
 
+test('manual fetch chooses a remote for a detached overview repo without changing panel selection', async () => {
+  const beta = tileRepo(tileBeta, [], [tileTree(tileBeta, { branch: null })])
+  await withGitPanel([tileRepo(tileAlpha, []), beta], {
+    panelState: { tiled: false, overview: true },
+    read: query => query.pathname === '/api/vcs.remotes' ? { remotes: ['origin', 'upstream'], truncated: false } : {},
+    write(path, body, json) {
+      assert.equal(path, '/api/vcs.fetch')
+      assert.equal(body.mode, 'manual')
+      return json({ outcome: 'fetched', remote: body.remote })
+    },
+  }, async ({ harness, body, dialog, submit, reads, writes, sessionId }) => {
+    const row = () => body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
+    const action = () => row().querySelector('.vcs-fetch-button')
+    const selected = () => textOf(body.querySelector('.vcs-repo-button'))
+    assert.equal(selected(), 'alpha')
+    assert.equal(row().querySelector('.vcs-sync'), null, 'detached repository cannot sync')
+    assert.ok(action(), 'fetch remains available')
+    // Let the initial watch catch-up settle before measuring the fetch's own reads.
+    await new Promise(resolve => { setTimeout(resolve, 180) })
+    await harness.settle()
+    reads.overview.length = 0
+    harness.keyClick(action())
+    await harness.settle()
+    const select = dialog().querySelector('[id="vcs-fetch-remote"]')
+    assert.equal(select.props.value, '', 'multiple remotes require an explicit choice')
+    submit()
+    assert.deepEqual(writes, [])
+    select.props.onChange({ currentTarget: { value: 'upstream' } })
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes, [['/api/vcs.fetch', { sessionId, repo: tileBeta, mode: 'manual', remote: 'upstream' }]])
+    assert.equal(dialog(), null)
+    assert.equal(selected(), 'alpha')
+    assert.equal(harness.document.activeElement, action())
+    assert.match(textOf(row().querySelector('[role="status"]')), /fetch\.fetched:.*upstream/u)
+    await new Promise(resolve => { setTimeout(resolve, 430) })
+    assert.ok(reads.overview.includes(tileBeta), 'the inactive repository is reread directly')
+    assert.deepEqual(reads.overview, [tileBeta], 'fetch does not start another overview scan')
+  })
+})
+
+test('automatic fetch waits for the panel, document and window, then reattempts on return without showing failures', async () => {
+  const answer = Promise.withResolvers()
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    panelState: { tiled: false, overview: false },
+    async write(path, request, json) {
+      assert.equal(path, '/api/vcs.fetch')
+      assert.equal(request.mode, 'auto')
+      await answer.promise
+      return json({ error: { code: 'remote-failed' } }, 502)
+    },
+  }, async ({ harness, body, mountPanel, writes }) => {
+    let focused = false
+    harness.document.hasFocus = () => focused
+    mountPanel({ visible: false })
+    focused = true
+    harness.dispatchWindow('focus')
+    await harness.settle()
+    assert.equal(writes.length, 0, 'hidden panel cannot fetch')
+    harness.document.visibilityState = 'hidden'
+    harness.dispatchDocument('visibilitychange')
+    mountPanel({ visible: true })
+    await harness.settle()
+    assert.equal(writes.length, 0, 'hidden document cannot fetch')
+    focused = false
+    harness.dispatchWindow('blur')
+    harness.document.visibilityState = 'visible'
+    harness.dispatchDocument('visibilitychange')
+    await harness.settle()
+    assert.equal(writes.length, 0, 'visible unfocused window cannot fetch')
+    focused = true
+    harness.dispatchWindow('focus')
+    await harness.settle()
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0][1].repo, tileAlpha)
+    focused = false
+    harness.dispatchWindow('blur')
+    focused = true
+    harness.dispatchWindow('focus')
+    await harness.settle()
+    assert.equal(writes.length, 1, 'in-flight fetch is shared across return to foreground')
+    answer.resolve()
+    await harness.settle()
+    assert.equal(body.querySelector('.vcs-notice'), null)
+    focused = false
+    harness.dispatchWindow('blur')
+    focused = true
+    harness.dispatchWindow('focus')
+    await harness.settle()
+    assert.equal(writes.length, 2, 'another return attempts again once the prior request has settled')
+  })
+})
+
 test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes mixed results', async () => {
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 0, behind: 2 })
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 3, behind: 0 })

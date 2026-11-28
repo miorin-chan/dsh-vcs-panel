@@ -37,7 +37,7 @@ import type { StashDetail, StashRequest } from '../lib/stash-types.js'
 import { runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 
 /** One write domain under the per-repository lock. */
-export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash'
+export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash' | 'fetch'
 
 /** One write in flight for one repository. */
 export interface RepoWrite {
@@ -52,7 +52,7 @@ export interface RepoWrite {
 export interface Notice {
   tone: 'error' | 'info'
   text: string
-  domain?: 'worktree' | 'sync'
+  domain?: 'worktree' | 'sync' | 'fetch'
 }
 
 /** The outcome of one write that was under the lock. */
@@ -187,7 +187,14 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
 )
 
 /** The open confirmation dialog. */
-export type RepoDialogRequest = BranchDialogRequest | TagDialogRequest | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
+export type RepoDialogRequest = BranchDialogRequest | TagDialogRequest | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest | FetchDialogRequest
+
+export interface FetchDialogRequest {
+  domain: 'fetch'
+  kind: 'fetch'
+  repo: string
+  name: string
+}
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
   | { kind: 'create' }
@@ -226,7 +233,7 @@ export interface StageWriteMeta {
 /** Where focus returns after a menu closes. */
 interface MenuReturn {
   element: HTMLElement | null
-  domain: 'branch' | 'tag' | 'commit' | 'worktree' | 'stash'
+  domain: RepoDialogRequest['domain']
   restore?: () => void
 }
 
@@ -268,6 +275,7 @@ export interface UseRepoActionsParams {
   t: Translate
   /** The active BCP 47 locale. */
   locale?: string
+  onFetched: (repo: string) => void
   /** Ask the panel to re-read after a write. */
   refresh: (requester: string, repo: string | null, keepNotice?: boolean) => void
   onWorktreeChange: (repo: string, createdPath?: string) => void
@@ -302,6 +310,9 @@ export interface RepoActions {
   confirmWorktree: (request?: WorktreeCreateRequest) => void
   resetActionsUi: () => void
   sync: () => Promise<void>
+  isRepoWriting: (repo: string) => boolean
+  openFetch: (repo: string, name: string, restore: () => void) => void
+  confirmFetch: (remote: string) => void
   /** Sync any discovered repository's checked-out branch, current or not. */
   syncRepository: (repo: string) => Promise<RepoWriteResult<SyncAnswer>>
   batchSyncing: boolean
@@ -347,7 +358,7 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
 export function useRepoActions({
   api, sessionId, repo, stateRef, sessionRef, statusData, capabilities,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
-  refresh, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
+  refresh, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
   const [inFlight, setInFlight] = useState<ReadonlyMap<string, RepoWrite>>(new Map())
   const inFlightRef = useRef<Map<string, RepoWrite>>(new Map())
@@ -372,8 +383,10 @@ export function useRepoActions({
   const selectedRepo = stateRef.current.repo
   const activeWrite = selectedRepo === null ? null : (inFlight.get(selectedRepo) ?? null)
   const repoBusy = activeWrite !== null
-  const dialogWriting = activeWrite !== null && dialog !== null
-    && activeWrite.domain === dialog.domain && activeWrite.action === dialog.kind
+  const dialogWrite = dialog?.domain === 'fetch' ? inFlight.get(dialog.repo) ?? null : activeWrite
+  const dialogWriting = dialogWrite !== null && dialog !== null
+    && dialogWrite.domain === dialog.domain && dialogWrite.action === dialog.kind
+  const isRepoWriting = useCallback((repo: string) => inFlightRef.current.has(repo), [])
 
   /** Clear menu/dialog UI when switching repositories or sessions without disturbing in-flight locks. */
   const resetActionsUi = useCallback((): void => {
@@ -533,6 +546,33 @@ export function useRepoActions({
     if (capabilities?.sync !== true || repo === null) return
     await syncRepository(repo)
   }, [capabilities, syncRepository])
+
+  const openFetch = useCallback((repo: string, name: string, restore: () => void): void => {
+    if (sessionRef.current !== sessionId || inFlightRef.current.has(repo)) return
+    menuReturnRef.current = { element: null, domain: 'fetch', restore }
+    setMenu(null)
+    setDialogError(null)
+    setDialog({ domain: 'fetch', kind: 'fetch', repo, name })
+  }, [sessionId, sessionRef])
+
+  const confirmFetch = useCallback((remote: string): void => {
+    if (dialog?.domain !== 'fetch' || remote === '' || inFlightRef.current.has(dialog.repo)) return
+    const { repo } = dialog
+    setNotice(null, repo)
+    setDialogError(null)
+    void runRepoWrite(repo, 'fetch', 'fetch', () => api.fetch(repo, { mode: 'manual', remote }), run => {
+      if (sessionRef.current !== sessionId) return
+      if (!run.ok) {
+        setDialogError(run.error)
+        return
+      }
+      if (run.value.outcome === 'fetched') onFetched(repo)
+      setDialog(null)
+      setNotice({ tone: 'info', domain: 'fetch', text: run.value.outcome === 'fetched'
+        ? t('fetch.fetched', { remote: run.value.remote ?? remote }) : t('fetch.skipped') }, repo)
+      restoreFocus(true)
+    })
+  }, [api, dialog, onFetched, restoreFocus, runRepoWrite, sessionId, sessionRef, setNotice, t])
 
   /** Check out one local branch, resetting reading state on success. */
   const switchBranch = useCallback(async (branch: string): Promise<void> => {
@@ -1025,6 +1065,9 @@ export function useRepoActions({
     confirmWorktree,
     resetActionsUi,
     sync,
+    isRepoWriting,
+    openFetch,
+    confirmFetch,
     syncRepository,
     batchSyncing: batch !== null && batch.result === null,
     batchSyncResult: batch?.sessionId === sessionId ? batch.result : null,

@@ -23,7 +23,10 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from './activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from './activity.js'
 import { canonicalDirectory } from './contain.js'
-import { badRequest, errorResponse, json, notFound, VcsError } from './errors.js'
+import { abortError, badRequest, errorResponse, json, notFound, VcsError } from './errors.js'
+import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
+import { createFetchSchedule } from './fetch-schedule.js'
+import type { FetchAnswer } from './fetch-schedule.js'
 import { createBackends } from './vcs/index.js'
 import type { BackendRegistry, VcsBackend, VcsCapabilities } from './vcs/index.js'
 import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './log.js'
@@ -96,6 +99,7 @@ export interface VcsRouteHandlers {
   stashCheck: RouteHandler
   stashOp: RouteHandler
   turn: RouteHandler
+  fetch: RouteHandler
   sync: RouteHandler
   branches: RouteHandler
   remotes: RouteHandler
@@ -122,6 +126,8 @@ export interface CreateHandlersOptions {
   turnTracker?: TurnTracker
   /** The refresh-signal hub. */
   watchHub?: WatchHub
+  /** Plugin lifetime for in-flight writes independently of the browser. */
+  signal?: AbortSignal
 }
 
 /** The session one request addresses. */
@@ -310,7 +316,7 @@ function isRefName(value: unknown): value is string {
  * @returns one request handler per route.
  */
 export function createHandlers(ctx: HandlersContext, {
-  backends = createBackends(ctx), turnTracker = ctx?.turnTracker, watchHub = createWatchHub(ctx),
+  backends = createBackends(ctx), turnTracker = ctx?.turnTracker, watchHub = createWatchHub(ctx), signal: lifetime,
 }: CreateHandlersOptions = {}): VcsRouteHandlers {
   /** Resolve the optional Host per-turn change recorder service. */
   function workspaceChanges() {
@@ -807,9 +813,21 @@ export function createHandlers(ctx: HandlersContext, {
     return json(await backend.stashCheck(root, sha, mode, index === '1', request.signal))
   }
 
-  /** Repository roots and stores with a write in flight. */
-  const writing = new Set<string>()
+  const fetchSchedule = createFetchSchedule()
   const creating = new Set<string>()
+
+  async function writeTarget(repo: RepositoryTarget, signal: AbortSignal, common?: string) {
+    const commonDir = common ?? await repo.backend.commonDir(repo.root, signal)
+    const store = commonDir === null ? null : await canonicalDirectory(ctx, commonDir, signal)
+    const keys = store === null ? [repo.root] : [repo.root, store]
+    // Standard colocated stores have different metadata paths, but own the
+    // same primary checkout. Other stores still synchronize by exact identity.
+    if (store !== null && repo.vcs === 'git' && basename(store) === '.git') keys.push(dirname(store))
+    if (store !== null && repo.vcs === 'jujutsu' && basename(store) === 'repo' && basename(dirname(store)) === '.jj') {
+      keys.push(dirname(dirname(store)))
+    }
+    return { store, keys }
+  }
 
   /**
    * Run one write under the repository's single-flight lock.
@@ -822,34 +840,28 @@ export function createHandlers(ctx: HandlersContext, {
   async function runWrite(
     repo: RepositoryTarget,
     request: Request,
-    run: () => Promise<unknown>,
+    run: (store: string | null) => Promise<unknown>,
     { stageHistory = false, considerHistory = false, domains = [WORKING], common, changed }: RunWriteOptions = {},
   ): Promise<Response> {
-    const commonDir = common ?? await repo.backend.commonDir(repo.root, request.signal)
-    const store = commonDir === null ? null : await canonicalDirectory(ctx, commonDir, request.signal)
-    const keys = store === null ? [repo.root] : [repo.root, store]
-    // Standard colocated stores have different metadata paths, but own the
-    // same primary checkout. Other stores still synchronize by exact identity.
-    if (store !== null && repo.vcs === 'git' && basename(store) === '.git') keys.push(dirname(store))
-    if (store !== null && repo.vcs === 'jujutsu' && basename(store) === 'repo' && basename(dirname(store)) === '.jj') {
-      keys.push(dirname(dirname(store)))
-    }
-    if (keys.some(key => writing.has(key))) {
+    const { store, keys } = await writeTarget(repo, request.signal, common)
+    const lock = fetchSchedule.beginWrite(keys)
+    if (lock === undefined) {
       if (stageHistory) throw stageHistoryError('busy')
       throw new VcsError('busy', 'Another write is already running for this repository.')
     }
-    for (const key of keys) writing.add(key)
     let finish: WriteFinish | undefined
     let succeeded = false
     try {
+      await lock.ready
+      request.signal.throwIfAborted()
       finish = await watchHub.beginWrite(repo, request.signal, domains.includes(HISTORY))
       const result = considerHistory && typeof repo.backend.aroundHistoryWrite === 'function'
-        ? await repo.backend.aroundHistoryWrite(repo.root, request.signal, run)
-        : await run()
+        ? await repo.backend.aroundHistoryWrite(repo.root, request.signal, () => run(store))
+        : await run(store)
       succeeded = true
       return json(result)
     } finally {
-      for (const key of keys) writing.delete(key)
+      lock.release()
       // Failed lifecycle or stash commands can leave changes. Invalidate the initiator too.
       finish?.(succeeded || changed?.() ? domains : undefined, succeeded ? watchClientId(request.headers.get('X-VCS-Client')) : undefined)
     }
@@ -896,9 +908,53 @@ export function createHandlers(ctx: HandlersContext, {
     return { body, query, origin: watchClientId(request.headers.get('X-VCS-Client')) }
   }
 
-  /**
-   * Handle `POST /api/vcs.sync`.
-   */
+  /** Handle `POST /api/vcs.fetch` without integrating remote commits. */
+  async function fetch(request: Request): Promise<Response> {
+    const { body, query, origin } = await readWrite(request, 'Fetch')
+    const { mode, remote: requested } = body
+    if (mode !== 'auto' && mode !== 'manual') throw badRequest('mode must be auto or manual.')
+    if (requested !== undefined && !isRefName(requested)) throw badRequest('remote must name a configured remote.')
+
+    const flightSignal = lifetime ?? request.signal
+    const signal = mode === 'auto' && lifetime !== undefined
+      ? AbortSignal.any([request.signal, lifetime]) : flightSignal
+    const skipped: FetchAnswer = { outcome: 'skipped' }
+    try {
+      const repo = await requireRepository(query, signal)
+      const { backend, root } = repo
+      if (repo.vcs !== 'git' || backend.fetchRemote === undefined || backend.fetch === undefined) {
+        if (mode === 'auto') return json(skipped)
+        throw badRequest('This repository cannot fetch from the panel.')
+      }
+      await backend.require(signal)
+      const { store, keys } = await writeTarget(repo, signal)
+      if (store === null) throw badRequest('The repository storage could not be verified.')
+      const remote = await backend.fetchRemote(root, mode === 'manual' ? requested : undefined, signal)
+      if (remote === undefined) {
+        if (mode === 'auto') return json(skipped)
+        throw badRequest('Choose a configured remote to fetch.')
+      }
+      signal.throwIfAborted()
+      return json(await fetchSchedule.fetch({ store, keys, remote }, mode, async () => {
+        const operationSignal = mode === 'auto'
+          ? AbortSignal.any([flightSignal, AbortSignal.timeout(AUTO_FETCH_TIMEOUT_MS)]) : flightSignal
+        const finish = await watchHub.beginWrite(repo, operationSignal)
+        let succeeded = false
+        try {
+          await backend.fetch!(root, remote, mode, operationSignal)
+          succeeded = true
+        } finally {
+          finish(succeeded ? REFS : undefined, origin)
+        }
+      }, () => { throw new VcsError('busy', 'Another write is already running for this repository.') }))
+    } catch (error) {
+      if (signal.aborted) throw abortError()
+      if (mode === 'auto' && !isAbortError(error)) return json(skipped)
+      throw error
+    }
+  }
+
+  /** Handle `POST /api/vcs.sync`. */
   async function sync(request: Request): Promise<Response> {
     const { query } = await readWrite(request, 'Sync')
 
@@ -909,7 +965,9 @@ export function createHandlers(ctx: HandlersContext, {
     }
     await backend.require(request.signal)
     const runSync = backend.sync
-    return runWrite(repo, request, () => runSync.call(backend, repo.root, request.signal), { considerHistory: true, domains: REFS })
+    return runWrite(repo, request, store => runSync.call(backend, repo.root, request.signal, remote => {
+      if (store !== null) fetchSchedule.markFetched({ store, remote })
+    }), { considerHistory: true, domains: REFS })
   }
 
   /**
@@ -1371,12 +1429,12 @@ export function createHandlers(ctx: HandlersContext, {
    * @param handler - the route implementation.
    * @returns the guarded handler.
    */
-  function wrap(handler: RouteHandler): RouteHandler {
+  function wrap(handler: RouteHandler, honorRequestAbort = true): RouteHandler {
     return async function route(request: Request): Promise<Response> {
       try {
         return await handler(request)
       } catch (error) {
-        if (request.signal?.aborted) throw error
+        if (isAbortError(error) || honorRequestAbort && request.signal.aborted) throw error
         if (error instanceof VcsError) {
           if (error.detail !== undefined) warn(`${error.code}: ${error.detail}`)
           return errorResponse(error)
@@ -1405,6 +1463,7 @@ export function createHandlers(ctx: HandlersContext, {
     stashCheck: wrap(stashCheck),
     stashOp: wrap(stashOp),
     turn: wrap(turn),
+    fetch: wrap(fetch, false),
     sync: wrap(sync),
     branches: wrap(branches),
     remotes: wrap(remotes),

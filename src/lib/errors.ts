@@ -28,6 +28,7 @@ export const ERROR_STATUS = Object.freeze({
   diverged: 409,
   'pull-blocked': 409,
   'remote-failed': 502,
+  'fetch-refspec-unsupported': 400,
   'switch-blocked': 409,
   'switch-failed': 409,
   'branch-invalid': 400,

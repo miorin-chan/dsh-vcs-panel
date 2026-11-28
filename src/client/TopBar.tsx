@@ -24,7 +24,7 @@ import type {
 import type { ApiFailure } from './api.js'
 import type { MenuPoint, Notice, RefEntry } from './useRepoActions.js'
 import {
-  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
+  AheadBehind, BranchIcon, CheckIcon, Chevron, FetchButton, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
   RefBadge, SyncButton, TileIcon, TimelineBesideIcon, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
@@ -709,6 +709,8 @@ export interface TopBarProps {
   onRefMode: (ref: string) => void
   onRefresh: () => void
   refreshing: boolean
+  onFetch?: (restore: () => void) => void
+  fetching?: boolean
   worktrees?: readonly WorktreeInfo[]
   checkedPaths?: readonly string[]
   onToggleWorktree: (path: string) => void
@@ -756,7 +758,7 @@ export interface TopBarProps {
 
 /** Render the panel header. */
 export function TopBar({
-  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
+  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, onFetch, fetching,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, worktreeBusy, sessionPath,
   revalidating = false, onSync, syncing, staging = false, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
@@ -847,6 +849,7 @@ export function TopBar({
           <TimelineBesideIcon beside={twoColumns && twoColumnsFit} />
         </IconButton>
       )}
+      {onFetch === undefined ? null : <FetchButton t={t} onFetch={onFetch} busy={fetching} blocked={repoBusy || refreshing} />}
       <IconButton
         label={t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')}
         title={refreshing ? t('top.refreshing') : undefined}
@@ -857,11 +860,27 @@ export function TopBar({
       </IconButton>
     </div>
   )
+  const noticeContent = (
+    <>
+      <span className="vcs-sr-only" role="status">{notice?.tone === 'info' ? notice.text : ''}</span>
+      {notice == null ? null : (
+        <p
+          className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
+          aria-hidden={notice.tone === 'info' ? true : undefined}
+          role={notice.tone === 'error' ? 'alert' : undefined}
+          title={notice.text}
+        >
+          {notice.text}
+        </p>
+      )}
+    </>
+  )
   if (tiled) {
     return (
       <div className="vcs-topbar" data-tiled="true">
         {repositoryButton}
         {tileControls}
+        {notice?.domain === 'fetch' ? noticeContent : null}
         {headerActions}
         <ProgressLine busy={busy} label={t('top.refreshing')} />
       </div>
@@ -941,17 +960,7 @@ export function TopBar({
         />
       ) : null}
       {all ? <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')} title={t('all.readOnly')}><LockIcon /></span> : null}
-      <span className="vcs-sr-only" role="status">{notice?.tone === 'info' ? notice.text : ''}</span>
-      {notice === null || notice === undefined ? null : (
-        <p
-          className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
-          aria-hidden={notice.tone === 'info' ? true : undefined}
-          role={notice.tone === 'error' ? 'alert' : undefined}
-          title={notice.text}
-        >
-          {notice.text}
-        </p>
-      )}
+      {noticeContent}
       {headerActions}
       <ProgressLine
         busy={busy}

@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "フェッチ…",
+  "fetch.repository": "{name} をフェッチ…",
+  "fetch.title": "リモートの変更をフェッチ",
+  "fetch.description": "マージやプッシュをせずに {name} のリモート追跡参照を更新します。",
+  "fetch.chooseRemote": "リモートを選択",
+  "fetch.action": "フェッチ",
+  "fetch.working": "フェッチ中…",
+  "fetch.fetched": "{remote} からフェッチしました。",
+  "fetch.skipped": "フェッチは実行されませんでした。",
   "view.label": "VCS",
   "view.crashed": "バージョン管理パネルでエラーが発生しました。",
   "view.crashedHint": "エラーの詳細を記録しました。再試行できます。再発する場合はページを再読み込みしてください。",
@@ -274,6 +283,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "このブランチには同期先の上流ブランチがありません。",
   "error.diverged": "ブランチと上流ブランチが分岐しています。ターミナルでマージまたはリベースしてから、もう一度同期してください。",
   "error.pullBlocked": "ブランチを早送りできませんでした。多くの場合、ローカルの変更が上書きされるためです。コミットまたはスタッシュしてから、もう一度同期してください。",
+  "error.fetchRefspecUnsupported": "このリモートは、対応するリモート追跡ブランチの参照だけをフェッチするように設定されていません。",
   "error.remoteFailed": "リモートに接続できないか、更新が受け付けられませんでした。ネットワーク、認証情報、リモートのフックを確認してから、もう一度同期してください。",
   "top.switchBranch": "ブランチを切り替え",
   "top.switchBranchLabel": "ブランチを切り替え：{branch}",

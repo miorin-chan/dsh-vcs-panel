@@ -13,7 +13,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
-import { AllRepositoriesIcon, Chevron, IconButton, SettingsIcon, SyncButton } from '../ui.jsx'
+import { AllRepositoriesIcon, Chevron, FetchButton, IconButton, SettingsIcon, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass } from '../keys.js'
 import type { Notice, RepoWrite } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
@@ -66,6 +66,7 @@ export interface OverviewPaneProps {
   notices: ReadonlyMap<string | null, Notice>
   /** Sync the branch checked out at one repository's entry. */
   onSync: (path: string) => void
+  onFetch: (path: string, name: string, restore: () => void) => void
   batchSyncing: boolean
   batchSyncResult: BatchSyncResult | null
   onBatchSync: (paths: readonly string[], total: number) => void
@@ -157,7 +158,9 @@ const ALL_ROW: NavigationRow = { key: 'all', all: true }
 const rowKeyOf = (element: unknown) => findAncestor(element, null, node => node.dataset?.overviewKey !== undefined)?.dataset?.overviewKey
 
 /** Whether an element is, or sits in, a row's sync control. */
-const onSyncControl = (element: unknown, row: unknown) => findAncestor(element, row, node => hasClass(node, 'vcs-sync')) !== null
+const onRepoControl = (element: unknown, row: unknown) => findAncestor(element, row, node => (
+  hasClass(node, 'vcs-sync') || hasClass(node, 'vcs-fetch-button')
+)) !== null
 
 const repoKey = (path: string) => `repo:${path}`
 
@@ -211,7 +214,7 @@ function PendingPointers() {
 
 export function OverviewPane({
   data, repositories, views, cwd, currentRepo, selected, width, onResize, onSelectRepository, onSelectPointer, onPointerActions,
-  allRepositories, onSelectAll, onManageRepositories, writes, notices, onSync, batchSyncing, batchSyncResult, onBatchSync,
+  allRepositories, onSelectAll, onManageRepositories, writes, notices, onSync, onFetch, batchSyncing, batchSyncResult, onBatchSync,
   control, t, locale,
   turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
 }: OverviewPaneProps) {
@@ -258,8 +261,10 @@ export function OverviewPane({
   const inList = focused != null && listRef.current?.contains(focused) === true
   const focusedKey = inList ? focused.dataset.overviewKey : undefined
   const focusedTop = focusedKey === undefined ? null : focused?.offsetTop
-  // A row's sync control, followed when its row moves to another section.
-  const focusedSyncKey = inList && hasClass(focused, 'vcs-sync') ? rowKeyOf(focused) : undefined
+  // Follow the specific control when its row moves to another section.
+  const focusedControl = inList && hasClass(focused, 'vcs-fetch-button') ? '.vcs-fetch-button'
+    : inList && hasClass(focused, 'vcs-sync') ? '.vcs-sync' : undefined
+  const focusedControlKey = focusedControl === undefined ? undefined : rowKeyOf(focused)
   const quietExpanded = quietOpen || quiet.some(view => {
     const key = repoKey(view.path)
     return key === currentKey || key === cursor || key === focusedKey
@@ -343,12 +348,12 @@ export function OverviewPane({
         if (row !== null && row !== active) focusRow(focusedKey)
         else if (row !== null && row.offsetTop !== focusedTop) row.scrollIntoView?.({ block: 'nearest' })
       }
-    } else if (focusedSyncKey !== undefined) {
+    } else if (focusedControlKey !== undefined && focusedControl !== undefined) {
       const doc = listRef.current?.ownerDocument
       const active = doc?.activeElement
       if (active === doc?.body || active === doc?.documentElement) {
-        const control = elementWithData(listRef.current, 'data-overview-key', focusedSyncKey)?.querySelector<HTMLElement>('.vcs-sync')
-        if (control == null) focusRow(focusedSyncKey)
+        const control = elementWithData(listRef.current, 'data-overview-key', focusedControlKey)?.querySelector<HTMLElement>(focusedControl)
+        if (control == null) focusRow(focusedControlKey)
         else control.focus({ preventScroll: true })
       }
     }
@@ -371,8 +376,8 @@ export function OverviewPane({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
-    // A row's sync control moves through the rows like its row; it keeps its own activation.
-    const onControl = hasClass(target, 'vcs-sync')
+    // A repository action moves through the rows like its row; it keeps its own activation.
+    const onControl = onRepoControl(target, null)
     const key = onControl ? rowKeyOf(target) : target.dataset.overviewKey
     if (key === undefined || event.altKey || event.ctrlKey || event.metaKey) return
     const index = rows.findIndex(row => row.key === key)
@@ -447,9 +452,9 @@ export function OverviewPane({
     focusRow(repoKey(path))
     onSelectRepository(path, false)
   }
-  /** Select the row unless the click landed on its sync control, which acts on its own even while unavailable. */
+  /** Select the row unless the click landed on an independent repository action. */
   const onRowClick = (path: string) => (event: ReactMouseEvent<HTMLElement>) => {
-    if (onSyncControl(event.target, event.currentTarget)) return
+    if (onRepoControl(event.target, event.currentTarget)) return
     chooseRepository(path)
   }
 
@@ -478,10 +483,33 @@ export function OverviewPane({
     )
   }
 
-  /** The last sync outcome under its row; the header already announces the current repository's. */
-  const syncNote = (path: string) => {
+  const fetchControl = (path: string, name: string) => {
+    if (capabilities.get(path)?.id !== 'git') return null
+    const key = repoKey(path)
+    return (
+      <FetchButton
+        t={t}
+        label={t('fetch.repository', { name })}
+        busy={writes.get(path)?.domain === 'fetch'}
+        blocked={writes.has(path)}
+        tabIndex={activeKey === key ? 0 : -1}
+        onFetch={() => {
+          setCursor(key)
+          onFetch(path, name, () => {
+            const row = elementWithData(listRef.current, 'data-overview-key', key)
+            const button = row?.querySelector<HTMLElement>('.vcs-fetch-button')
+            if (button != null) button.focus({ preventScroll: true })
+            else if (!focusRow(key)) focusDefault()
+          })
+        }}
+      />
+    )
+  }
+
+  /** The result under its row; the header already announces the current repository's. */
+  const repoNote = (path: string) => {
     const notice = notices.get(path)
-    if (notice?.domain !== 'sync') return null
+    if (notice?.domain !== 'sync' && notice?.domain !== 'fetch') return null
     const announce = path !== currentRepo
     return (
       <span
@@ -515,7 +543,7 @@ export function OverviewPane({
       data-overview-key={ALL_ROW.key} data-all-repositories="" tabIndex={activeKey === ALL_ROW.key ? 0 : -1}
       title={t('all.hint')}
       onClick={event => {
-        if (onSyncControl(event.target, event.currentTarget)) return
+        if (onRepoControl(event.target, event.currentTarget)) return
         focusRow(ALL_ROW.key)
         onSelectAll(false)
       }}
@@ -607,6 +635,7 @@ export function OverviewPane({
             </>
           ) : error !== null ? <span className="vcs-overview-error" title={error}>{error}</span>
             : turnFilter ? null : <span className="vcs-skeleton" aria-hidden="true"><Bar width="50px" /></span>}
+          {turnFilter ? null : fetchControl(path, name)}
         </span>
         {!turnFilter && view !== null && view.drift.length > 0 ? (
           <span className="vcs-overview-drift">
@@ -616,7 +645,7 @@ export function OverviewPane({
           </span>
         ) : null}
         {!turnFilter && view !== null && !view.supported ? <span className="vcs-overview-drift">{t('overview.unsupported')}</span> : null}
-        {turnFilter || view === null ? null : syncNote(path)}
+        {turnFilter ? null : repoNote(path)}
       </div>
     )
   }
@@ -683,8 +712,8 @@ export function OverviewPane({
           {turnTag(view.path)}
         </span>
         <span className="vcs-overview-facts">{view.remotes.length === 0 ? t('overview.noRemote') : `${main?.branch ?? main?.head?.slice(0, 7) ?? ''} ≡ ${view.remotes[0]}`}</span>
-        {syncControl(view)}
-        {syncNote(view.path)}
+        <span className="vcs-overview-repo-meta">{syncControl(view)}{fetchControl(view.path, view.name)}</span>
+        {repoNote(view.path)}
       </div>
     )
   }

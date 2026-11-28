@@ -89,9 +89,12 @@ async function divergence(git: GitRunner, root: string, signal: AbortSignal): Pr
  * @param signal - cancellation; the Host lifetime, not the browser request.
  * @returns what moved.
  */
-export async function syncGitBranch(git: GitRunner, root: string, signal: AbortSignal): Promise<SyncAnswer> {
+export async function syncGitBranch(
+  git: GitRunner, root: string, signal: AbortSignal, onFetch?: (remote: string) => void,
+): Promise<SyncAnswer> {
   const { branch, remote, merge } = await trackingBranch(git, root, signal)
 
+  let fetchedAllTrackingBranches = false
   // A branch tracking another local branch (`remote = .`) has nothing to fetch.
   if (remote !== '.') {
     const fetched = await git.run(['fetch', '--quiet', remote], {
@@ -106,6 +109,18 @@ export async function syncGitBranch(git: GitRunner, root: string, signal: AbortS
         redactDetail(fetched.stderr),
       )
     }
+    if (onFetch !== undefined) {
+      // A single-branch or custom fetch cannot stand in for a full remote refresh.
+      const refspec = await git.run(['config', '--get-all', `remote.${remote}.fetch`], { cwd: root, signal }).catch(() => undefined)
+      const full = `refs/heads/*:refs/remotes/${remote}/*\n`
+      fetchedAllTrackingBranches = refspec?.exitCode === 0 && !refspec.lossy
+        && (refspec.stdout === full || refspec.stdout === `+${full}`)
+    }
+  }
+
+  function result(answer: SyncAnswer): SyncAnswer {
+    if (fetchedAllTrackingBranches) onFetch?.(remote)
+    return answer
   }
 
   const { upstream, ahead, behind } = await divergence(git, root, signal)
@@ -125,7 +140,7 @@ export async function syncGitBranch(git: GitRunner, root: string, signal: AbortS
         redactDetail(merged.stderr),
       )
     }
-    return { upstream, pulled: behind, pushed: 0 }
+    return result({ upstream, pulled: behind, pushed: 0 })
   }
 
   if (ahead > 0) {
@@ -133,8 +148,8 @@ export async function syncGitBranch(git: GitRunner, root: string, signal: AbortS
       remote,
       args: [`refs/heads/${branch}:${merge}`],
     }, signal)
-    return { upstream, pulled: 0, pushed: ahead }
+    return result({ upstream, pulled: 0, pushed: ahead })
   }
 
-  return { upstream, pulled: 0, pushed: 0 }
+  return result({ upstream, pulled: 0, pushed: 0 })
 }

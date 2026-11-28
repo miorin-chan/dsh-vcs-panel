@@ -2,6 +2,15 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "fetch.open": "Récupérer…",
+  "fetch.repository": "Récupérer les changements de {name}…",
+  "fetch.title": "Récupérer les changements distants",
+  "fetch.description": "Met à jour les références de suivi distant de {name} sans fusion ni envoi.",
+  "fetch.chooseRemote": "Choisir un dépôt distant",
+  "fetch.action": "Récupérer",
+  "fetch.working": "Récupération…",
+  "fetch.fetched": "Changements récupérés depuis {remote}.",
+  "fetch.skipped": "Aucune récupération effectuée.",
   "view.label": "VCS",
   "view.crashed": "Le panneau de gestion de versions a rencontré une erreur.",
   "view.crashedHint": "Les détails ont été enregistrés. Réessayez ou rechargez la page si cela se reproduit.",
@@ -287,6 +296,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.noUpstream": "Cette branche n’a pas d’upstream avec lequel se synchroniser.",
   "error.diverged": "La branche et son upstream ont divergé. Fusionnez ou rebasez dans un terminal, puis synchronisez à nouveau.",
   "error.pullBlocked": "La branche n’a pas pu avancer rapidement, généralement parce que des modifications locales seraient écrasées. Commitez-les ou mettez-les de côté (stash), puis synchronisez à nouveau.",
+  "error.fetchRefspecUnsupported": "Ce dépôt distant n’est pas configuré pour récupérer uniquement ses propres références de suivi de branches.",
   "error.remoteFailed": "Le dépôt distant est injoignable ou a refusé la mise à jour. Vérifiez le réseau, les identifiants et les hooks distants, puis synchronisez à nouveau.",
   "top.switchBranch": "Changer de branche",
   "top.switchBranchLabel": "Changer de branche : {branch}",

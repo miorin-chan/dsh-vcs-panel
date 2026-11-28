@@ -103,6 +103,8 @@ export class CommandRunner {
     try {
       this.#executable = await this.ctx.subprocess.resolveExecutable(this.#command, undefined, signal)
     } catch {
+      // A canceled lookup says nothing about availability for later requests.
+      if (signal?.aborted) throw abortError()
       this.#executable = null
     }
     return this.#executable

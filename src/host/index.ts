@@ -77,6 +77,7 @@ const ROUTES: readonly RouteEntry[] = [
   { path: '/api/vcs.stash', handlers: { GET: 'stash', POST: 'stashOp' } },
   { path: '/api/vcs.stash-check', key: 'stashCheck', method: 'GET' },
   { path: '/api/vcs.turn', key: 'turn', method: 'GET' },
+  { path: '/api/vcs.fetch', key: 'fetch', method: 'POST' },
   { path: '/api/vcs.sync', key: 'sync', method: 'POST' },
   { path: '/api/vcs.switch', key: 'switchBranch', method: 'POST' },
   { path: '/api/vcs.branch', key: 'branchOp', method: 'POST' },
@@ -134,7 +135,7 @@ export function apply(ctx: Context, config: unknown): void {
   const watchHub = createWatchHub(ctx, { signal: lifetime.signal })
   ctx.effect(() => watchHub.attach(), 'dsh-vcs-panel: refresh signals')
 
-  const handlers = createHandlers(ctx, { backends, turnTracker, watchHub })
+  const handlers = createHandlers(ctx, { backends, turnTracker, watchHub, signal: lifetime.signal })
 
   for (const route of ROUTES) {
     const byMethod = route.handlers
@@ -148,6 +149,9 @@ export function apply(ctx: Context, config: unknown): void {
           // The watch hub owns the original request for the lifetime of its
           // stream. A transient Request clone can lose its abort link to GC.
           if (route.key === 'watch') return handlers.watch(request)
+          // Fetch cancels preflight when a tab leaves, but keeps an admitted
+          // flight usable by other windows and manual callers.
+          if (route.key === 'fetch') return handlers.fetch(request)
           return handlerFor(handlers, byMethod, request.method)(new Request(request, {
             signal: request.method === 'GET'
               ? AbortSignal.any([request.signal, lifetime.signal])
