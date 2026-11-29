@@ -268,7 +268,7 @@ export interface UseRepoActionsParams {
   /** The HEAD commit id of the shown checkout. */
   head: string | null
   /** The panel's root element, for focus fallbacks. */
-  rootRef: RefObject<HTMLElement>
+  rootRef: RefObject<HTMLElement | null>
   /** Restore focus through the panel's own navigation. */
   onRestoreFocus?: () => void
   /** The panel's translate function. */

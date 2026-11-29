@@ -29,7 +29,7 @@ interface AutoFetchOptions {
   repositories: readonly RepositoryInfo[] | null
   layout: FetchLayout | null
   layoutReady: boolean
-  rootRef: RefObject<HTMLElement>
+  rootRef: RefObject<HTMLElement | null>
   isRepoWriting: (repo: string) => boolean
   onFetched: (repo: string) => void
   /** Give this layout's initial motion time to place rows inside its scrollport. */

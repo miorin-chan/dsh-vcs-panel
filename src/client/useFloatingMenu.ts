@@ -14,9 +14,9 @@ export interface FloatingMenuOptions {
   /** Whether the menu is open; a closed menu installs no listeners. */
   open: boolean
   /** The menu element itself. */
-  menuRef: RefObject<HTMLElement>
+  menuRef: RefObject<HTMLElement | null>
   /** The trigger that opens it; a click inside the trigger does not dismiss. */
-  triggerRef?: RefObject<HTMLElement>
+  triggerRef?: RefObject<HTMLElement | null>
   /** Selector matching the menu's focusable items. */
   itemSelector: string
   /** Close the menu, restoring focus only when the user cancelled with Escape. */

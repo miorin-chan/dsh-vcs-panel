@@ -58,7 +58,7 @@ export function useTimelineNavigation({
   const [viewport, setViewport] = useState(0)
   const latestTop = useRef(0)
   const restoreRef = useRef<number | null>(initialScrollTop)
-  const previousRows = useRef<AnchorRows>()
+  const previousRows = useRef<AnchorRows | undefined>(undefined)
   const onScrollOffsetRef = useRef(onScrollOffset)
   onScrollOffsetRef.current = onScrollOffset
   const selectedRef = useRef(selectedRow)
