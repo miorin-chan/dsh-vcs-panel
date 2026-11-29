@@ -13,12 +13,13 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
-import { AllRepositoriesIcon, Chevron, FetchButton, IconButton, SettingsIcon, SyncButton } from '../ui.jsx'
+import { AllRepositoriesIcon, Chevron, IconButton, SettingsIcon, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass } from '../keys.js'
-import type { Notice, RepoWrite } from '../useRepoActions.js'
+import { SYNC_BUSY_KEYS, type BatchSyncAction } from '../sync.js'
+import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
 import type { FilterId, OverviewRepository, PointerView, RepositoryView } from './model.js'
-import { repositorySync, repositorySyncTargets } from './directActions.js'
+import { repositoryFetchTargets, repositorySync, repositorySyncTargets, writeReason } from './directActions.js'
 import type { BatchSyncResult } from './batchSync.js'
 import {
   byAttention, checkoutLabel, elementWithData, FILTERS, filterCounts, gauge, headline, matchesFilter, matchesSearch, relativeTo,
@@ -62,12 +63,15 @@ export interface OverviewPaneProps {
   onManageRepositories: (restoreFocus: () => void) => void
   /** Each repository's write in flight. */
   writes: ReadonlyMap<string, RepoWrite>
-  /** Each repository's last result; a sync outcome shows under its row. */
+  /** Each repository's last result; a sync or fetch outcome shows under its row. */
   notices: ReadonlyMap<string | null, Notice>
+  fetchUpdates: ReadonlyMap<string, number>
   /** Sync the branch checked out at one repository's entry. */
   onSync: (path: string) => void
-  onFetch: (path: string, name: string, restore: () => void) => void
+  onSyncMenu: (target: Extract<SyncMenuOpenRequest, { scope: 'repository' }>, point: MenuPoint, restore: () => void) => void
+  onBatchSyncMenu: (target: Extract<SyncMenuOpenRequest, { scope: 'all' }>, point: MenuPoint, restore: () => void) => void
   batchSyncing: boolean
+  batchAction: BatchSyncAction | null
   batchSyncResult: BatchSyncResult | null
   onBatchSync: (paths: readonly string[], total: number) => void
   control: Ref<OverviewControl | null>
@@ -159,33 +163,53 @@ const rowKeyOf = (element: unknown) => findAncestor(element, null, node => node.
 
 /** Whether an element is, or sits in, a row's sync control. */
 const onRepoControl = (element: unknown, row: unknown) => findAncestor(element, row, node => (
-  hasClass(node, 'vcs-sync') || hasClass(node, 'vcs-fetch-button')
+  hasClass(node, 'vcs-sync')
 )) !== null
 
 const repoKey = (path: string) => `repo:${path}`
 
 /**
- * Repositories whose sync, or the overview read it starts, is running. That
- * read belongs to the sync, so a row's icon keeps turning until the line it
- * showed is replaced and the counts it settled are back.
+ * Repositories whose sync/fetch, or the overview read it starts, is running. That
+ * read belongs to the operation, so a row's icon keeps turning until the line it
+ * showed is replaced and the counts it settled are back. A failed or skipped fetch
+ * triggers no reread, so its spinner stops right when the write finishes.
  * @param writes - each repository's write in flight.
  * @param data - the overview so far.
+ * @param fetchUpdates - per-repository revision bumped on successful fetch.
  * @returns the repositories to draw as syncing.
  */
-function useSyncing(writes: ReadonlyMap<string, RepoWrite>, data: OverviewData): ReadonlySet<string> {
+export function useSyncing(
+  writes: ReadonlyMap<string, RepoWrite>,
+  data: OverviewData,
+  fetchUpdates: ReadonlyMap<string, number>,
+): ReadonlySet<string> {
   const [settling, setSettling] = useState<ReadonlyMap<string, OverviewRepository | ApiFailure | undefined>>(() => new Map())
-  const runningRef = useRef<readonly string[]>([])
-  const running = [...writes].filter(([, write]) => write.domain === 'sync').map(([path]) => path)
-  const runningKey = running.join('\u0000')
+  const runningRef = useRef<Map<string, { domain: 'sync' | 'fetch'; fetchRevision: number }>>(new Map())
+  const running = [...writes].filter(([, write]) => write.domain === 'sync' || write.domain === 'fetch')
+  const runningKey = running.map(([path, write]) => `${path}:${write.domain}`).join('\u0000')
   const shown = (path: string) => data.repositories.get(path) ?? data.failures.get(path)
   // Layout effects keep the icon turning through the commit that ends the write.
   useLayoutEffect(() => {
-    const ended = runningRef.current.filter(path => !running.includes(path))
-    runningRef.current = running
+    const activePaths = new Set(running.map(([path]) => path))
+    const ended: string[] = []
+    for (const [path, started] of runningRef.current) {
+      if (activePaths.has(path)) continue
+      if (started.domain === 'sync' || (fetchUpdates.get(path) ?? 0) !== started.fetchRevision) {
+        ended.push(path)
+      }
+    }
+    const nextRunning = new Map<string, { domain: 'sync' | 'fetch'; fetchRevision: number }>()
+    for (const [path, write] of running) {
+      nextRunning.set(path, runningRef.current.get(path) ?? {
+        domain: write.domain === 'fetch' ? 'fetch' : 'sync',
+        fetchRevision: fetchUpdates.get(path) ?? 0,
+      })
+    }
+    runningRef.current = nextRunning
     if (ended.length > 0) setSettling(previous => new Map([...previous, ...ended.map(path => [path, shown(path)] as const)]))
     // `running` changes identity every render; its key names the same set.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runningKey])
+  }, [runningKey, fetchUpdates])
   useLayoutEffect(() => {
     setSettling(previous => {
       const kept = [...previous].filter(([path, line]) => data.status !== 'error' && shown(path) === line)
@@ -193,7 +217,7 @@ function useSyncing(writes: ReadonlyMap<string, RepoWrite>, data: OverviewData):
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data])
-  return new Set([...running, ...settling.keys()])
+  return new Set([...running.map(([path]) => path), ...settling.keys()])
 }
 
 function PendingPointers() {
@@ -214,8 +238,8 @@ function PendingPointers() {
 
 export function OverviewPane({
   data, repositories, views, cwd, currentRepo, selected, width, onResize, onSelectRepository, onSelectPointer, onPointerActions,
-  allRepositories, onSelectAll, onManageRepositories, writes, notices, onSync, onFetch, batchSyncing, batchSyncResult, onBatchSync,
-  control, t, locale,
+  allRepositories, onSelectAll, onManageRepositories, writes, notices, fetchUpdates, onSync, onSyncMenu, onBatchSyncMenu,
+  batchSyncing, batchAction, batchSyncResult, onBatchSync, control, t, locale,
   turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
 }: OverviewPaneProps) {
   const titleRef = useRef<HTMLDivElement | null>(null)
@@ -236,7 +260,7 @@ export function OverviewPane({
     [repositories],
   )
   const discovered = useMemo(() => new Set(capabilities.keys()), [capabilities])
-  const syncing = useSyncing(writes, data)
+  const syncing = useSyncing(writes, data, fetchUpdates)
   const registered = useMemo(() => views.filter(view => view.registered && discovered.has(view.path)), [discovered, views])
   const counts = useMemo(() => filterCounts(registered), [registered])
   const summarized = useMemo(() => new Set(registered.map(view => view.path)), [registered])
@@ -261,9 +285,8 @@ export function OverviewPane({
   const inList = focused != null && listRef.current?.contains(focused) === true
   const focusedKey = inList ? focused.dataset.overviewKey : undefined
   const focusedTop = focusedKey === undefined ? null : focused?.offsetTop
-  // Follow the specific control when its row moves to another section.
-  const focusedControl = inList && hasClass(focused, 'vcs-fetch-button') ? '.vcs-fetch-button'
-    : inList && hasClass(focused, 'vcs-sync') ? '.vcs-sync' : undefined
+  // Follow the sync control when its row moves to another section.
+  const focusedControl = inList && hasClass(focused, 'vcs-sync') ? '.vcs-sync' : undefined
   const focusedControlKey = focusedControl === undefined ? undefined : rowKeyOf(focused)
   const quietExpanded = quietOpen || quiet.some(view => {
     const key = repoKey(view.path)
@@ -463,6 +486,10 @@ export function OverviewPane({
     const sync = repositorySync(view, capabilities.get(view.path), writes.get(view.path))
     if (sync === null) return null
     const key = repoKey(view.path)
+    const active = writes.get(view.path)
+    const busyLabel = active !== undefined && (active.domain === 'sync' || active.domain === 'fetch')
+      ? t(writeReason(active))
+      : undefined
     return (
       <SyncButton
         className="vcs-overview-sync"
@@ -471,37 +498,31 @@ export function OverviewPane({
         ahead={sync.ahead}
         behind={sync.behind}
         syncing={syncing.has(view.path)}
+        busyLabel={busyLabel}
         blocked={sync.blockedReason === undefined ? undefined : t(sync.blockedReason)}
         onSync={() => {
           // The row stays the cursor, so it stays open if the sync makes it quiet.
           setCursor(key)
           onSync(view.path)
         }}
-        t={t}
-        locale={locale}
-      />
-    )
-  }
-
-  const fetchControl = (path: string, name: string) => {
-    if (capabilities.get(path)?.id !== 'git') return null
-    const key = repoKey(path)
-    return (
-      <FetchButton
-        t={t}
-        label={t('fetch.repository', { name })}
-        busy={writes.get(path)?.domain === 'fetch'}
-        blocked={writes.has(path)}
-        tabIndex={activeKey === key ? 0 : -1}
-        onFetch={() => {
+        onMenu={point => {
           setCursor(key)
-          onFetch(path, name, () => {
+          onSyncMenu({
+            scope: 'repository',
+            repo: view.path,
+            name: view.name,
+            detail: sync.upstream ?? sync.branch,
+            upstream: sync.upstream,
+            hasRemotes: view.remotes.length > 0,
+          }, point, () => {
             const row = elementWithData(listRef.current, 'data-overview-key', key)
-            const button = row?.querySelector<HTMLElement>('.vcs-fetch-button')
+            const button = row?.querySelector<HTMLElement>('.vcs-sync')
             if (button != null) button.focus({ preventScroll: true })
             else if (!focusRow(key)) focusDefault()
           })
         }}
+        t={t}
+        locale={locale}
       />
     )
   }
@@ -524,18 +545,40 @@ export function OverviewPane({
   }
 
   const batchTargets = useMemo(() => repositorySyncTargets(registered, capabilities), [registered, capabilities])
+  const batchFetchTargets = useMemo(() => repositoryFetchTargets(registered, capabilities), [registered, capabilities])
   const batchBlocked = pending.some(entry => entry.capabilities.sync)
     ? t('loading.repositories')
     : batchTargets.paths.length === 0 ? t('all.syncUnavailable') : undefined
-  const batchNote = batchSyncing ? t('top.syncing') : batchSyncResult === null ? null : t('all.syncResult', {
+  const batchBusyLabel = batchAction !== null && SYNC_BUSY_KEYS[batchAction] !== undefined
+    ? t(SYNC_BUSY_KEYS[batchAction])
+    : t('top.syncing')
+  const batchCounts = batchSyncResult === null ? null : {
     succeeded: formatCount(batchSyncResult.succeeded, locale),
     failed: formatCount(batchSyncResult.failed.length, locale),
     skipped: formatCount(batchSyncResult.skipped, locale),
-  })
-  const batchCommits = batchSyncing || batchSyncResult === null || batchSyncResult.succeeded === 0 ? null : t('all.syncCommits', {
-    pushed: formatCount(batchSyncResult.pushed, locale),
-    pulled: formatCount(batchSyncResult.pulled, locale),
-  })
+  }
+  const batchNote = batchSyncing
+    ? batchBusyLabel
+    : batchCounts === null
+      ? null
+      : t(
+        batchAction === 'fetch' ? 'all.fetchResult'
+          : batchAction === 'pull' ? 'all.pullResult'
+            : batchAction === 'pull-rebase' ? 'all.pullRebaseResult'
+              : batchAction === 'push' ? 'all.pushResult'
+                : 'all.syncResult',
+        batchCounts,
+      )
+  const batchCommits = batchSyncing || batchSyncResult === null || batchSyncResult.succeeded === 0 || batchAction === 'fetch'
+    ? null
+    : batchAction === 'pull' || batchAction === 'pull-rebase'
+      ? formatPlural(t, 'all.pulledCommits', batchSyncResult.pulled, locale)
+      : batchAction === 'push'
+        ? formatPlural(t, 'all.pushedCommits', batchSyncResult.pushed, locale)
+        : t('all.syncCommits', {
+          pushed: formatCount(batchSyncResult.pushed, locale),
+          pulled: formatCount(batchSyncResult.pulled, locale),
+        })
   const allRow = allRepositories === null ? null : (
     <div
       key={ALL_ROW.key} className="vcs-overview-repo vcs-overview-all"
@@ -560,10 +603,27 @@ export function OverviewPane({
           ahead={batchTargets.ahead}
           behind={batchTargets.behind}
           syncing={batchSyncing}
+          busyLabel={batchBusyLabel}
           blocked={batchBlocked}
           onSync={() => {
             setCursor(ALL_ROW.key)
             onBatchSync(batchTargets.paths, allRepositories.count)
+          }}
+          onMenu={point => {
+            setCursor(ALL_ROW.key)
+            onBatchSyncMenu({
+              scope: 'all',
+              total: allRepositories.count,
+              fetchPaths: batchFetchTargets,
+              syncPaths: batchTargets.paths,
+              pendingFetch: pending.some(entry => entry.vcs === 'git'),
+              pendingSync: pending.some(entry => entry.capabilities.sync),
+            }, point, () => {
+              const row = elementWithData(listRef.current, 'data-overview-key', ALL_ROW.key)
+              const button = row?.querySelector<HTMLElement>('.vcs-sync')
+              if (button != null) button.focus({ preventScroll: true })
+              else if (!focusRow(ALL_ROW.key)) focusDefault()
+            })
           }}
           t={t}
           locale={locale}
@@ -635,7 +695,6 @@ export function OverviewPane({
             </>
           ) : error !== null ? <span className="vcs-overview-error" title={error}>{error}</span>
             : turnFilter ? null : <span className="vcs-skeleton" aria-hidden="true"><Bar width="50px" /></span>}
-          {turnFilter ? null : fetchControl(path, name)}
         </span>
         {!turnFilter && view !== null && view.drift.length > 0 ? (
           <span className="vcs-overview-drift">
@@ -712,7 +771,7 @@ export function OverviewPane({
           {turnTag(view.path)}
         </span>
         <span className="vcs-overview-facts">{view.remotes.length === 0 ? t('overview.noRemote') : `${main?.branch ?? main?.head?.slice(0, 7) ?? ''} ≡ ${view.remotes[0]}`}</span>
-        <span className="vcs-overview-repo-meta">{syncControl(view)}{fetchControl(view.path, view.name)}</span>
+        <span className="vcs-overview-repo-meta">{syncControl(view)}</span>
         {repoNote(view.path)}
       </div>
     )

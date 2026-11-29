@@ -27,6 +27,7 @@ import { abortError, badRequest, errorResponse, json, notFound, VcsError } from 
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
 import { createFetchSchedule } from './fetch-schedule.js'
 import type { FetchAnswer } from './fetch-schedule.js'
+import type { SyncMode } from './sync.js'
 import { createBackends } from './vcs/index.js'
 import type { BackendRegistry, VcsBackend, VcsCapabilities } from './vcs/index.js'
 import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './log.js'
@@ -71,6 +72,8 @@ const BRANCH_HISTORY_ACTIONS = new Set(['rename', 'merge', 'rebase', 'checkout-r
 
 /** Most related worktrees the repository picker shows for one session. */
 const WORKTREE_MAX = 50
+
+const SYNC_MODES = new Set<SyncMode>(['sync', 'pull', 'pull-rebase', 'push'])
 
 /** The actions the commit menu can run. */
 const COMMIT_ACTIONS = new Set([
@@ -922,20 +925,20 @@ export function createHandlers(ctx: HandlersContext, {
     try {
       const repo = await requireRepository(query, signal)
       const { backend, root } = repo
-      if (repo.vcs !== 'git' || backend.fetchRemote === undefined || backend.fetch === undefined) {
+      if (repo.vcs !== 'git' || backend.fetchRemotes === undefined || backend.fetch === undefined) {
         if (mode === 'auto') return json(skipped)
         throw badRequest('This repository cannot fetch from the panel.')
       }
       await backend.require(signal)
       const { store, keys } = await writeTarget(repo, signal)
       if (store === null) throw badRequest('The repository storage could not be verified.')
-      const remote = await backend.fetchRemote(root, mode === 'manual' ? requested : undefined, signal)
-      if (remote === undefined) {
+      const remotes = await backend.fetchRemotes(root, mode === 'manual' ? requested : undefined, mode, signal)
+      if (remotes.length === 0) {
         if (mode === 'auto') return json(skipped)
-        throw badRequest('Choose a configured remote to fetch.')
+        throw new VcsError('no-remote', 'This repository has no configured remote to fetch.')
       }
       signal.throwIfAborted()
-      return json(await fetchSchedule.fetch({ store, keys, remote }, mode, async () => {
+      const fetchOne = (remote: string) => fetchSchedule.fetch({ store, keys, remote }, mode, async () => {
         const operationSignal = mode === 'auto'
           ? AbortSignal.any([flightSignal, AbortSignal.timeout(AUTO_FETCH_TIMEOUT_MS)]) : flightSignal
         const finish = await watchHub.beginWrite(repo, operationSignal)
@@ -946,7 +949,29 @@ export function createHandlers(ctx: HandlersContext, {
         } finally {
           finish(succeeded ? REFS : undefined, origin)
         }
-      }, () => { throw new VcsError('busy', 'Another write is already running for this repository.') }))
+      }, () => { throw new VcsError('busy', 'Another write is already running for this repository.') })
+
+      if (remotes.length === 1) return json(await fetchOne(remotes[0]))
+
+      const fetched: string[] = []
+      let nextEligibleAt: number | undefined
+      for (const remote of remotes) {
+        signal.throwIfAborted()
+        const answer = await fetchOne(remote)
+        if (answer.outcome === 'fetched') {
+          fetched.push(answer.remote ?? remote)
+          if (answer.nextEligibleAt !== undefined && (nextEligibleAt === undefined || answer.nextEligibleAt < nextEligibleAt)) {
+            nextEligibleAt = answer.nextEligibleAt
+          }
+        }
+      }
+      if (fetched.length === 0) return json(skipped)
+      return json({
+        outcome: 'fetched',
+        remote: fetched[0],
+        remotes: fetched,
+        ...(nextEligibleAt === undefined ? {} : { nextEligibleAt }),
+      })
     } catch (error) {
       if (signal.aborted) throw abortError()
       if (mode === 'auto' && !isAbortError(error)) return json(skipped)
@@ -956,7 +981,12 @@ export function createHandlers(ctx: HandlersContext, {
 
   /** Handle `POST /api/vcs.sync`. */
   async function sync(request: Request): Promise<Response> {
-    const { query } = await readWrite(request, 'Sync')
+    const { body, query } = await readWrite(request, 'Sync')
+    const rawMode = body.mode
+    if (rawMode !== undefined && (typeof rawMode !== 'string' || !SYNC_MODES.has(rawMode as SyncMode))) {
+      throw badRequest('mode must be sync, pull, pull-rebase, or push.')
+    }
+    const mode: SyncMode = (rawMode as SyncMode | undefined) ?? 'sync'
 
     const repo = await requireRepository(query, request.signal)
     const backend = repo.backend
@@ -967,7 +997,7 @@ export function createHandlers(ctx: HandlersContext, {
     const runSync = backend.sync
     return runWrite(repo, request, store => runSync.call(backend, repo.root, request.signal, remote => {
       if (store !== null) fetchSchedule.markFetched({ store, remote })
-    }), { considerHistory: true, domains: REFS })
+    }, mode), { considerHistory: true, domains: REFS })
   }
 
   /**

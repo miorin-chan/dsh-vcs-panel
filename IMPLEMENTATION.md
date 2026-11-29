@@ -32,8 +32,8 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
 | `GET /api/vcs.stash` | `sessionId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
 | `GET /api/vcs.stash-check` | `sessionId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
 | `GET /api/vcs.turn` | `sessionId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`） |
-| `POST /api/vcs.fetch` | JSON `{ sessionId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, nextEligibleAt? }`，时间为 Unix 毫秒 |
-| `POST /api/vcs.sync` | JSON 请求体 `{ sessionId, repo }` | `upstream`、`pulled`、`pushed`（仅 `capabilities.sync` 为真时可用） |
+| `POST /api/vcs.fetch` | JSON `{ sessionId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
+| `POST /api/vcs.sync` | JSON 请求体 `{ sessionId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push' }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON 请求体 `{ sessionId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
 | `POST /api/vcs.worktree` | JSON `{ sessionId, repo, action: 'create', path, mode?, name?, revision? }` 或 `{ sessionId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
 | `POST /api/vcs.branch` | JSON 请求体 `{ sessionId, repo, action, branch, name?, local?, force? }` | 本地：`rename` → `{ from, branch }`；`delete` → `{ branch }`；`merge` → `{ branch, current, result }`；`rebase` → `{ branch, current }`；`push` → `{ branch, upstream, pushed }`。远程：`checkout-remote` → `{ branch, local }`；`delete-remote` → `{ branch }`；`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
@@ -74,12 +74,16 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
   成功后三分钟内跳过，失败后依次等待 5、15、30 分钟。
   自动抓取最多全局两个在途，不排后台队列。
   同一 Git 存储的写入与抓取串行；已在等待的显式写入优先于新的自动抓取。
-  手动抓取不受新鲜度与退避限制，可复用同目标的在途成功抓取。
+  手动抓取不受新鲜度与退避限制，可复用同目标的在途成功抓取；未指定 `remote` 且分支没有可用上游时，
+  手动抓取依次抓取全部已配置的可用远端（没有配置远端时返回 `409 no-remote`）。
 - 自动模式允许 HTTPS 或 SSH，不调用 Git 凭据助手，也不使用自定义 SSH 命令或配置；需要这些配置的远端可手动抓取。
   抓取只接受将 `refs/heads/` 映射到所选远端跟踪分支的 refspec，保留单分支与排除项，
   不导入标签、不清理引用、不递归子模块。
-  同步仍以实时抓取后的差距作决定。
-  只有使用标准通配 refspec 的同步抓取给该远端续期，单分支拉取不续期。
+  同步仍以实时抓取后的差距作决定；`mode` 支持默认 `sync`、`pull`（仅快进）、`pull-rebase`（先抓取，
+  分叉时 `git rebase @{upstream}` 并在冲突时中止）和 `push`（已配置上游时直接推送，
+  无上游且单远端或已配置 `remote.pushDefault` / `checkout.defaultRemote` 时 `--set-upstream` 发布；
+  无远端返回 `409 no-remote`，多远端无默认返回 `409 multiple-remotes`）。
+  只有使用标准通配 refspec 的同步或拉取抓取给该远端续期，单分支拉取不续期。
 - 自动请求在成为在途抓取之前可取消。获准启动后取 Host 生命周期，供同一仓库其他观察者复用。
   `FETCH_HEAD` 的修改时间仍只用于显示最近一次抓取的迹象，不参与调度。
 

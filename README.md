@@ -104,21 +104,23 @@ The DeepSeek Harness interface is shown in Chinese.
   Click the banner to open the graph for the repository changed that turn,
   or choose among matching repositories in the overview.
   Open the Sidebar tab from anywhere with `⌘⇧G` / `Ctrl+Shift+G`, and press it again to slide back to the conversation.
-- **Remote fetch.** While the VCS tab is in the focused window,
+- **Remote fetch & sync context menu.** While the VCS tab is in the focused window,
   the idle current Git repository checks its remote every three minutes.
   Opening the overview or tiles checks only a few visible repositories.
-  Use **Fetch** to update remote-tracking refs manually without pulling or pushing.
   Background fetch never prompts.
-  Use manual fetch for remotes that need a credential helper or custom SSH configuration.
+  Every **Sync** control (in the header, each overview Git row, **All repositories**,
+  each tiled column header, and the tiled action bar) opens a context menu on right-click
+  or `Shift+F10` with **Fetch** (useful too for remotes needing a credential helper or custom SSH config),
+  **Pull (fast-forward)**, **Pull (rebase)** (aborting automatically on conflict),
+  and **Push** (including publishing a branch with no upstream when a single or default push remote is configured).
 - **One-click sync.** The button beside the Git branch shows ahead/behind counts;
   clicking it fetches the upstream, then fast-forwards or pushes.
-  A diverged branch, a fast-forward that would overwrite local edits, or a branch
-  without an upstream is left untouched with a note on what to do next.
-  Every Git repository row in the overview carries the same button for its checked-out branch,
-  so you can sync any repository in place and read the result under its row.
-  On **All repositories**, the button shows the total commits to push and pull,
-  then syncs every eligible repository regardless of search or filters.
-  The result summarizes the repository outcomes and how many commits were moved.
+  A diverged branch, a fast-forward that would overwrite local edits, or a branch without an upstream is left untouched
+  with a note on what to do next (while right-clicking still offers **Fetch** and **Push**).
+  Every Git repository row in the overview and every column header in the tiled view carry the same button
+  for its checked-out branch, so you can sync, fetch, pull, or push in place.
+  On **All repositories**, the button shows the total commits to push and pull, and both left-click sync
+  and the right-click batch menu operate across eligible repositories regardless of search or filters.
 - **Branch switching.** The branch name opens the repository's local branches; picking one checks it out.
   Only local branches are listed—no implicit remote-tracking branches;
   remote branches are checked out explicitly from their history badges.

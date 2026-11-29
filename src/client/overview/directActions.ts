@@ -7,6 +7,7 @@ import type { RepositoryCapabilities, WorktreeInfo } from '../api.js'
 import { BRANCH_BUSY_KEYS, branchActions, remoteBranchActions } from '../branch.js'
 import type { BranchMenuAction } from '../branch.js'
 import { COMMIT_BUSY_KEYS } from '../commit.js'
+import { SYNC_BUSY_KEYS } from '../sync.js'
 import { TAG_BUSY_KEYS } from '../tag.js'
 import type { RepoAction, RepoWrite } from '../useRepoActions.js'
 import { worktreeActionReason } from '../worktrees.js'
@@ -61,8 +62,22 @@ export function repositorySync(
     upstream: typeof pointer.upstream === 'string' ? pointer.upstream : null,
     ahead: pointer.track?.ahead ?? 0,
     behind: pointer.track?.behind ?? 0,
-    ...(busy === undefined || busy.domain === 'sync' ? {} : { blockedReason: writeReason(busy) }),
+    ...(busy === undefined || busy.domain === 'sync' || busy.domain === 'fetch' ? {} : { blockedReason: writeReason(busy) }),
   }
+}
+
+/** Registered Git repositories with at least one configured remote for batch fetch. */
+export function repositoryFetchTargets(
+  repositories: readonly RepositoryView[],
+  capabilities: ReadonlyMap<string, RepositoryCapabilities>,
+): string[] {
+  const paths: string[] = []
+  for (const repository of repositories) {
+    if (!repository.registered || !repository.supported) continue
+    if (capabilities.get(repository.path)?.id !== 'git' || repository.remotes.length === 0) continue
+    paths.push(repository.path)
+  }
+  return paths
 }
 
 /** Batch scope ignores overview search, filters, and collapsed groups. */
@@ -85,9 +100,9 @@ export function repositorySyncTargets(
 }
 
 /** The step currently holding one repository's client write lock. */
-function writeReason(write: RepoWrite): string {
+export function writeReason(write: RepoWrite): string {
   switch (write.domain) {
-    case 'sync': return 'top.syncing'
+    case 'sync': return SYNC_BUSY_KEYS[write.action] ?? 'top.syncing'
     case 'fetch': return 'fetch.working'
     case 'switch': return 'top.switching'
     case 'branch': return BRANCH_BUSY_KEYS[write.action] ?? 'branch.working'

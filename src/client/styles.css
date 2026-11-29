@@ -3411,11 +3411,6 @@ select.vcs-repository-kind {
   padding-left: 22px;
 }
 
-.vcs-overview .vcs-fetch-button {
-  width: 20px;
-  height: 20px;
-}
-
 /* The header's sync control, sized to a one-line row. */
 .vcs-overview-sync {
   height: 18px;
@@ -3707,6 +3702,11 @@ select.vcs-repository-kind {
 
 .vcs-tile-counts span {
   color: var(--vcs-chip-color);
+}
+
+.vcs-tile-sync-note {
+  grid-column: auto;
+  min-width: 0;
 }
 
 .vcs-tile-body {

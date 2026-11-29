@@ -18,15 +18,18 @@ test('fetch posts the standard envelope and preserves skipped, fetched, and erro
       calls.push(body)
       if (body.mode === 'auto') return Response.json({ outcome: 'skipped', nextEligibleAt: now })
       if (body.remote === 'upstream') return Response.json({ outcome: 'fetched', remote: 'upstream' })
+      if (body.repo === '/multi') return Response.json({ outcome: 'fetched', remote: 'origin', remotes: ['origin', 'other'] })
       return Response.json({ error: { code: 'remote-failed', message: 'Fetch failed.' } }, { status: 502 })
     },
   })
   assert.deepEqual(await api.fetch('/repo', { mode: 'auto' }), { outcome: 'skipped', nextEligibleAt: now })
   assert.deepEqual(await api.fetch('/repo', { mode: 'manual', remote: 'upstream' }), { outcome: 'fetched', remote: 'upstream' })
+  assert.deepEqual(await api.fetch('/multi', { mode: 'manual' }), { outcome: 'fetched', remote: 'origin', remotes: ['origin', 'other'] })
   await assert.rejects(api.fetch('/repo', { mode: 'manual' }), error => error instanceof ApiError && error.code === 'remote-failed' && error.status === 502)
   assert.deepEqual(calls, [
     { sessionId: 'fetch session', repo: '/repo', mode: 'auto' },
     { sessionId: 'fetch session', repo: '/repo', mode: 'manual', remote: 'upstream' },
+    { sessionId: 'fetch session', repo: '/multi', mode: 'manual' },
     { sessionId: 'fetch session', repo: '/repo', mode: 'manual' },
   ])
 })

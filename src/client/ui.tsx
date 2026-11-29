@@ -335,45 +335,6 @@ export function RefreshIcon() {
 }
 
 /** Two arrows chasing each other: the branch and its upstream trading commits. */
-interface FetchButtonProps {
-  t: Translate
-  label?: string
-  blocked?: boolean
-  busy?: boolean
-  tabIndex?: number
-  onFetch: (restore: () => void) => void
-}
-
-export function FetchButton({ t, label = t('fetch.open'), blocked, busy, tabIndex, onFetch }: FetchButtonProps) {
-  const reason = busy ? t('fetch.working') : blocked ? t('error.busy') : undefined
-  return (
-    <IconButton
-      className="vcs-fetch-button"
-      label={label}
-      title={reason}
-      description={reason}
-      busy={busy}
-      ariaDisabled={blocked}
-      tabIndex={tabIndex}
-      onClick={event => {
-        event.stopPropagation()
-        const opener = event.currentTarget
-        onFetch(() => { opener.focus({ preventScroll: true }) })
-      }}
-    >
-      <FetchIcon />
-    </IconButton>
-  )
-}
-
-function FetchIcon() {
-  return (
-    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M8 2.5v7m-3-3 3 3 3-3M2.5 10v3h11v-3" />
-    </svg>
-  )
-}
-
 export function SyncIcon() {
   return (
     <svg className="vcs-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -397,11 +358,15 @@ export function AheadBehind({ ahead, behind }: { ahead: number; behind: number }
 export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all: true }) & {
   ahead: number
   behind: number
-  /** The sync and the refresh it starts are running. */
+  /** The sync or remote transfer and any refresh it starts are running. */
   syncing: boolean
+  /** Localized active-operation label while `syncing` is true. */
+  busyLabel?: string
   /** Localized reason another write keeps the sync from starting now. */
   blocked?: string
   onSync: () => void
+  /** Open the sync context menu on right-click or `Shift+F10` / `ContextMenu`. */
+  onMenu?: (point: { readonly clientX: number; readonly clientY: number }, element: HTMLElement) => void
   className?: string
   tabIndex?: number
   t: Translate
@@ -409,22 +374,25 @@ export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all:
 }
 
 /**
- * The sync control: icon plus the counts it would settle. The header and the
- * overview's repository rows share it.
+ * The sync control: icon plus the counts it would settle. The header,
+ * overview rows, and tiled column headers share it.
  *
  * It stays focusable while unavailable or running (`aria-disabled` rather
- * than `disabled`), so keyboard focus is not dropped mid-sync and the reason
- * it is unavailable remains readable.
+ * than `disabled`), so keyboard focus is not dropped mid-sync, the reason
+ * it is unavailable remains readable, and right-click / `Shift+F10` can open
+ * its context menu for fetch, pull, pull-rebase, or push.
  * @param props - branch facts and sync state.
  */
 export function SyncButton(props: SyncButtonProps) {
-  const { ahead, behind, syncing, blocked, onSync, className, tabIndex, t, locale } = props
+  const { ahead, behind, syncing, busyLabel, blocked, onSync, onMenu, className, tabIndex, t, locale } = props
   const available = props.all || props.upstream !== null
   const counts = { ahead: formatCount(ahead, locale), behind: formatCount(behind, locale) }
   const label = props.all ? t('all.sync', counts) : props.upstream === null ? t('top.syncNoUpstream')
     : t('top.syncLabel', { upstream: props.upstream, ...counts })
   const inert = syncing || !available || blocked !== undefined
-  const title = syncing ? t('top.syncing') : blocked ?? (available ? `${label}\n${t('top.syncHint')}` : label)
+  const title = syncing
+    ? (busyLabel ?? t('top.syncing'))
+    : blocked ?? (available ? `${label}\n${t('top.syncHint')}` : onMenu !== undefined ? `${label}\n${t('top.syncMenuHint')}` : label)
   return (
     <button
       type="button"
@@ -436,6 +404,18 @@ export function SyncButton(props: SyncButtonProps) {
       aria-description={syncing ? undefined : blocked}
       title={title}
       onClick={() => { if (!inert) onSync() }}
+      onContextMenu={onMenu === undefined ? undefined : event => {
+        event.preventDefault()
+        event.stopPropagation()
+        onMenu(event, event.currentTarget)
+      }}
+      onKeyDown={onMenu === undefined ? undefined : event => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+        event.preventDefault()
+        event.stopPropagation()
+        const rect = event.currentTarget.getBoundingClientRect()
+        onMenu({ clientX: rect.left + 12, clientY: rect.bottom ?? (rect.top + rect.height) }, event.currentTarget)
+      }}
     >
       {/* The icon itself turns while the sync runs; the bar under the header announces it. */}
       <Turning turning={syncing} restEvery={180}><SyncIcon /></Turning>

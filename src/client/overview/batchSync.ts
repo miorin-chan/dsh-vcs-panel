@@ -1,4 +1,4 @@
-import type { SyncAnswer } from '../api.js'
+import type { FetchAnswer, SyncAnswer } from '../api.js'
 import type { RepoWriteResult } from '../useRepoActions.js'
 
 export interface BatchSyncResult {
@@ -26,6 +26,24 @@ export async function runBatchSync(
       result.pushed += write.value.pushed
       result.pulled += write.value.pulled
     }
+  }
+  return result
+}
+
+/** Fetch remotes sequentially for all eligible Git repositories in the overview. */
+export async function runBatchFetch(
+  repositories: readonly string[],
+  total: number,
+  fetchRepo: (repo: string) => Promise<RepoWriteResult<FetchAnswer>>,
+): Promise<BatchSyncResult> {
+  const targets = new Set(repositories)
+  const result: BatchSyncResult = { succeeded: 0, failed: [], skipped: total - targets.size, pushed: 0, pulled: 0 }
+  for (const repo of targets) {
+    const write = await fetchRepo(repo)
+    if (!write.started) result.skipped++
+    else if (!write.ok) result.failed.push(repo)
+    else if (write.value.outcome === 'fetched') result.succeeded++
+    else result.skipped++
   }
   return result
 }

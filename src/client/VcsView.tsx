@@ -66,7 +66,6 @@ import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
 import { useRepoActions } from './useRepoActions.js'
 import { useVcsWatch } from './useVcsWatch.js'
 import { useAutoFetch } from './useAutoFetch.js'
-import { FetchDialog } from './FetchDialog.jsx'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
 import { onPanelCommand } from './commands.js'
 import type { FilterId, PointerView } from './overview/model.js'
@@ -1431,7 +1430,7 @@ export function VcsView({
     api,
     visible: visible && sessionRef.current === sessionId,
     current: currentGitRepo,
-    currentBusy: actions.repoBusy || refreshing !== null || actions.dialog?.domain === 'fetch',
+    currentBusy: actions.repoBusy || refreshing !== null,
     repositories: repositories.status === 'ready' ? repositories.list : null,
     layout: state.tiled ? 'tiled' : overviewOpen ? 'overview' : null,
     layoutReady: measured && (state.tiled || overviewPresentation === 'open'),
@@ -2397,13 +2396,23 @@ export function VcsView({
         refMode={state.ref}
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
-        onFetch={currentGitRepo === null || repoInfo === null ? undefined
-          : restore => { actions.openFetch(currentGitRepo, repoInfo.name, restore) }}
-        fetching={currentGitRepo !== null && actions.inFlight.get(currentGitRepo)?.domain === 'fetch'}
         refreshing={allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'}
         revalidating={Object.values(statuses).some(entry => entry.status === 'refreshing')}
         onSync={() => { void actions.sync() }}
         syncing={actions.syncing || refreshing === 'sync'}
+        syncBusy={actions.syncBusy ?? (refreshing === 'sync' ? 'sync' : null)}
+        onSyncMenu={currentGitRepo === null || repoInfo === null ? undefined : (point, element) => {
+          const branch = status.data?.branch
+          const view = viewByPath.get(currentGitRepo)
+          actions.openSyncActions({
+            scope: 'repository',
+            repo: currentGitRepo,
+            name: branch?.name ?? repoInfo.name,
+            detail: branch?.upstream ?? repoInfo.name,
+            upstream: branch?.upstream ?? null,
+            hasRemotes: view === undefined ? undefined : view.remotes.length > 0,
+          }, point, { element })
+        }}
         staging={actions.staging || refreshing === 'stage'}
         branches={branches.list}
         branchesStatus={branches.status}
@@ -2464,9 +2473,12 @@ export function VcsView({
             onManageRepositories={restoreFocus => { setRepositoryManagement({ sessionId, restoreFocus }) }}
             writes={actions.inFlight}
             notices={notices}
+            fetchUpdates={fetchUpdates}
             onSync={path => { void actions.syncRepository(path) }}
-            onFetch={actions.openFetch}
+            onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
+            onBatchSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
             batchSyncing={actions.batchSyncing}
+            batchAction={actions.batchAction}
             batchSyncResult={actions.batchSyncResult}
             onBatchSync={(paths, total) => { void actions.syncRepositories(paths, total) }}
             control={overviewControl}
@@ -2516,6 +2528,8 @@ export function VcsView({
           <div className="vcs-main vcs-main-tiled">
             <TiledView
               columns={tileColumns}
+              overviewData={overviewData}
+              fetchUpdates={fetchUpdates}
               cwd={overviewCwd}
               currentRepo={allScope ? null : state.repo}
               expanded={state.tileExpanded}
@@ -2528,6 +2542,8 @@ export function VcsView({
               onOpenTimeline={(path, pointer) => { openFromTile(path, pointer) }}
               onExpand={path => { update({ tileExpanded: [...state.tileExpanded.filter(item => item !== path), path] }) }}
               onCollapse={path => { update({ tileExpanded: state.tileExpanded.filter(item => item !== path) }) }}
+              onSync={path => { void actions.syncRepository(path) }}
+              onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
               onPointerActions={openPointerActions}
               onDirectAction={(pointer, action, restore) => { requestPointerAction({ kind: 'direct', pointer, action, restore }) }}
               control={tiledControl}
@@ -2664,7 +2680,10 @@ export function VcsView({
       ) : null}
       <RefActionsMenu
         target={actions.menu}
-        busy={actions.repoBusy}
+        busy={actions.menu?.domain === 'sync'
+          ? actions.menu.scope === 'all' ? actions.batchSyncing
+            : actions.menu.repo !== null && actions.inFlight.has(actions.menu.repo)
+          : actions.repoBusy}
         t={t}
         onChoose={actions.chooseMenuAction}
         onClose={actions.closeMenu}
@@ -2690,19 +2709,6 @@ export function VcsView({
           remotes={actions.tagRemotes}
           onCancel={actions.cancelDialog}
           onConfirm={actions.confirmDialog}
-          t={t}
-          locale={locale}
-        />
-      ) : actions.dialog.domain === 'fetch' ? (
-        <FetchDialog
-          key={`${sessionId}:${actions.dialog.repo}`}
-          api={api}
-          request={actions.dialog}
-          error={actions.dialogError}
-          busy={actions.dialogWriting}
-          blocked={actions.inFlight.has(actions.dialog.repo) && !actions.dialogWriting}
-          onCancel={actions.cancelDialog}
-          onConfirm={actions.confirmFetch}
           t={t}
           locale={locale}
         />

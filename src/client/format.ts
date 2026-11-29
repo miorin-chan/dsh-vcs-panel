@@ -7,6 +7,7 @@
  */
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SyncMode } from './sync.js'
 
 /** One stable status letter the panel renders. */
 const STATUS_KEYS: Readonly<Record<string, string>> = {
@@ -281,6 +282,8 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'stage-history-unavailable': 'error.stageHistoryUnavailable',
   'stage-history-busy': 'error.stageHistoryBusy',
   'no-upstream': 'error.noUpstream',
+  'no-remote': 'error.noRemote',
+  'multiple-remotes': 'error.multipleRemotes',
   diverged: 'error.diverged',
   'pull-blocked': 'error.pullBlocked',
   'remote-failed': 'error.remoteFailed',
@@ -342,18 +345,27 @@ export function errorMessage(t: Translate, error: { code?: string; message?: str
 }
 
 /**
- * Localized outcome of one sync: what moved, and to or from which upstream.
+ * Localized outcome of one sync, pull, pull-rebase, or push: what moved, and to or from which upstream.
  * @param t - the panel's translate function.
  * @param result - the sync answer.
  * @param [locale] - BCP 47 locale for the count.
+ * @param [mode] - operation mode that ran.
  * @returns browser-facing copy.
  */
-export function syncMessage(t: Translate, result: { upstream?: string; pulled?: number; pushed?: number } | null | undefined, locale?: string): string {
+export function syncMessage(
+  t: Translate,
+  result: { upstream?: string; pulled?: number; pushed?: number; rebased?: boolean; published?: boolean } | null | undefined,
+  locale?: string,
+  mode?: SyncMode,
+): string {
   const upstream = typeof result?.upstream === 'string' ? result.upstream : ''
   const pushed = typeof result?.pushed === 'number' && Number.isSafeInteger(result.pushed) ? result.pushed : 0
   const pulled = typeof result?.pulled === 'number' && Number.isSafeInteger(result.pulled) ? result.pulled : 0
+  if (result?.published === true) return t('sync.published', { upstream })
+  if (result?.rebased === true) return t('sync.rebased', { upstream })
   if (pushed > 0) return formatPlural(t, 'sync.pushed', pushed, locale, { upstream })
   if (pulled > 0) return formatPlural(t, 'sync.pulled', pulled, locale, { upstream })
+  if (mode === 'pull' || mode === 'pull-rebase') return t('sync.pullLevel', { upstream })
   return t('sync.level', { upstream })
 }
 

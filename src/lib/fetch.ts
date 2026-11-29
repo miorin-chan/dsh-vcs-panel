@@ -1,30 +1,23 @@
 import { badRequest, outputTooLarge, VcsError } from './errors.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
-import { configValue, readBranchUpstream, redactDetail, UNSAFE_NAME } from './git-utils.js'
+import { configValue, listUsableRemotes, readBranchUpstream, redactDetail } from './git-utils.js'
 
 export type FetchMode = 'auto' | 'manual'
 
 /** Total deadline for an admitted background fetch, including config checks. */
 export const AUTO_FETCH_TIMEOUT_MS = 15_000
 
-/** Pick a configured remote even before its upstream ref has been fetched. */
-export async function selectGitFetchRemote(
-  git: GitRunner, root: string, requested: string | undefined, signal: AbortSignal,
-): Promise<string | undefined> {
-  const options = { cwd: root, signal }
-  const listed = await git.ok(['remote'], options)
-  const remotes = listed.stdout.split('\n').filter(Boolean)
-  async function usable(remote: string): Promise<boolean> {
-    if (remote === '.' || !remotes.includes(remote) || remote.length > 255 || /\s/u.test(remote) || UNSAFE_NAME.test(remote)) return false
-    return (await git.run(['check-ref-format', `refs/remotes/${remote}/dsh-fetch`], options)).exitCode === 0
-  }
-
+/** Pick configured remote(s) to fetch even before an upstream ref has been fetched. */
+export async function selectGitFetchRemotes(
+  git: GitRunner, root: string, requested: string | undefined, mode: FetchMode, signal: AbortSignal,
+): Promise<string[]> {
+  const usableRemotes = await listUsableRemotes(git, root, signal)
   if (requested !== undefined) {
-    if (!await usable(requested)) throw badRequest('remote must name a configured remote.')
-    return requested
+    if (!usableRemotes.includes(requested)) throw badRequest('remote must name a configured remote.')
+    return [requested]
   }
-  const head = await git.run(['symbolic-ref', '-q', 'HEAD'], options)
+  const head = await git.run(['symbolic-ref', '-q', 'HEAD'], { cwd: root, signal })
   if (head.lossy) throw outputTooLarge()
   const ref = head.exitCode === 0 ? head.stdout.trim() : ''
   if (ref.startsWith('refs/heads/')) {
@@ -32,9 +25,10 @@ export async function selectGitFetchRemote(
       if (error instanceof VcsError && error.code === 'no-upstream') return undefined
       throw error
     })
-    if (upstream !== undefined && await usable(upstream.remote)) return upstream.remote
+    if (upstream !== undefined && usableRemotes.includes(upstream.remote)) return [upstream.remote]
   }
-  return remotes.length === 1 && await usable(remotes[0]) ? remotes[0] : undefined
+  if (mode === 'auto') return usableRemotes.length === 1 ? [usableRemotes[0]] : []
+  return usableRemotes
 }
 
 /** Reject forced remote helpers and nonstandard URL transports even after URL rewriting. */

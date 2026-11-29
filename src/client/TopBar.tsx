@@ -24,11 +24,12 @@ import type {
 import type { ApiFailure } from './api.js'
 import type { MenuPoint, Notice, RefEntry } from './useRepoActions.js'
 import {
-  AheadBehind, BranchIcon, CheckIcon, Chevron, FetchButton, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
+  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
   RefBadge, SyncButton, TileIcon, TimelineBesideIcon, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { BRANCH_BUSY_KEYS } from './branch.js'
+import { SYNC_BUSY_KEYS } from './sync.js'
 import { TAG_BUSY_KEYS } from './tag.js'
 import { COMMIT_BUSY_KEYS } from './commit.js'
 import { useFloatingMenu } from './useFloatingMenu.js'
@@ -709,8 +710,6 @@ export interface TopBarProps {
   onRefMode: (ref: string) => void
   onRefresh: () => void
   refreshing: boolean
-  onFetch?: (restore: () => void) => void
-  fetching?: boolean
   worktrees?: readonly WorktreeInfo[]
   checkedPaths?: readonly string[]
   onToggleWorktree: (path: string) => void
@@ -722,6 +721,8 @@ export interface TopBarProps {
   revalidating?: boolean
   onSync: () => void
   syncing: boolean
+  syncBusy?: string | null
+  onSyncMenu?: (point: MenuPoint, element: HTMLElement) => void
   staging?: boolean
   branches?: readonly BranchChoice[]
   branchesStatus?: string
@@ -758,9 +759,9 @@ export interface TopBarProps {
 
 /** Render the panel header. */
 export function TopBar({
-  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, onFetch, fetching,
+  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, worktreeBusy, sessionPath,
-  revalidating = false, onSync, syncing, staging = false, branches = [], branchesStatus = 'idle', branchesError = null,
+  revalidating = false, onSync, syncing, syncBusy = null, onSyncMenu, staging = false, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
   onRestoreFocus = () => {}, switching = false, branchBusy = null, tagBusy = null, commitBusy = null, notice,
   twoColumns = true, twoColumnsFit = true, onTwoColumns = () => {}, overviewOpen = false, onOverview, tiled = false,
@@ -849,7 +850,6 @@ export function TopBar({
           <TimelineBesideIcon beside={twoColumns && twoColumnsFit} />
         </IconButton>
       )}
-      {onFetch === undefined ? null : <FetchButton t={t} onFetch={onFetch} busy={fetching} blocked={repoBusy || refreshing} />}
       <IconButton
         label={t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')}
         title={refreshing ? t('top.refreshing') : undefined}
@@ -880,7 +880,6 @@ export function TopBar({
       <div className="vcs-topbar" data-tiled="true">
         {repositoryButton}
         {tileControls}
-        {notice?.domain === 'fetch' ? noticeContent : null}
         {headerActions}
         <ProgressLine busy={busy} label={t('top.refreshing')} />
       </div>
@@ -955,8 +954,15 @@ export function TopBar({
       )}
       {!all && syncable ? (
         <SyncButton
-          upstream={branch?.upstream ?? null} ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0}
-          syncing={syncing} onSync={onSync} t={t} locale={locale}
+          upstream={branch?.upstream ?? null}
+          ahead={branch?.ahead ?? 0}
+          behind={branch?.behind ?? 0}
+          syncing={syncing}
+          busyLabel={syncBusy !== null && SYNC_BUSY_KEYS[syncBusy] !== undefined ? t(SYNC_BUSY_KEYS[syncBusy]) : undefined}
+          onSync={onSync}
+          onMenu={onSyncMenu}
+          t={t}
+          locale={locale}
         />
       ) : null}
       {all ? <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')} title={t('all.readOnly')}><LockIcon /></span> : null}
@@ -967,7 +973,7 @@ export function TopBar({
         label={worktreeBusy
           ? t('worktree.working')
           : syncing
-          ? t('top.syncing')
+          ? t(syncBusy !== null && SYNC_BUSY_KEYS[syncBusy] !== undefined ? SYNC_BUSY_KEYS[syncBusy] : 'top.syncing')
           : switching
             ? t('top.switching')
             : branchBusy !== null && BRANCH_BUSY_KEYS[branchBusy] !== undefined

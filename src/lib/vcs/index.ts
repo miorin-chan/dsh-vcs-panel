@@ -17,6 +17,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../activity.js'
 import type { DiffComparison } from '../diff.js'
 import type { FetchMode } from '../fetch.js'
+import type { SyncMode } from '../sync.js'
 import type { Limiter, OverviewRepository, UnlistedRoots } from '../overview.js'
 import type { JjRef } from '../jujutsu.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../stash-types.js'
@@ -207,6 +208,10 @@ export interface SyncAnswer {
   pulled: number
   /** Commits pushed. */
   pushed: number
+  /** True when `pull-rebase` replayed local commits onto upstream. */
+  rebased?: boolean
+  /** True when `push` published an unpublished branch with `--set-upstream`. */
+  published?: boolean
 }
 
 /** One local-branch listing. */
@@ -277,10 +282,10 @@ export interface VcsBackend {
   replayStage?(root: string, operation: ReplayOperation, signal: AbortSignal): Promise<unknown>
   /** Run one index write with history recording around it. */
   aroundHistoryWrite?<T>(root: string, signal: AbortSignal, write: () => Promise<T>): Promise<T>
-  /** Sync the checked-out branch with its upstream. */
-  sync?(root: string, signal: AbortSignal, onFetch?: (remote: string) => void): Promise<SyncAnswer>
-  /** Select and fetch one configured remote without integrating its commits. */
-  fetchRemote?(root: string, requested: string | undefined, signal: AbortSignal): Promise<string | undefined>
+  /** Sync, pull, pull-rebase, or push the checked-out branch with its upstream. */
+  sync?(root: string, signal: AbortSignal, onFetch?: (remote: string) => void, mode?: SyncMode): Promise<SyncAnswer>
+  /** Select configured remote(s) to fetch without integrating their commits. */
+  fetchRemotes?(root: string, requested: string | undefined, mode: FetchMode, signal: AbortSignal): Promise<string[]>
   fetch?(root: string, remote: string, mode: FetchMode, signal: AbortSignal): Promise<void>
   /** Local branches a switch can target. */
   branches?(root: string, signal: AbortSignal): Promise<BranchListing>

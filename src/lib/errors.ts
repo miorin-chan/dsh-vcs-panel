@@ -25,6 +25,8 @@ export const ERROR_STATUS = Object.freeze({
   forbidden: 403,
   busy: 409,
   'no-upstream': 409,
+  'no-remote': 409,
+  'multiple-remotes': 409,
   diverged: 409,
   'pull-blocked': 409,
   'remote-failed': 502,

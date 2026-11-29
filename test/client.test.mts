@@ -255,6 +255,8 @@ test('errorMessage localizes known codes and falls back to the Host message', ()
   assert.equal(errorMessage(t, { code: 'network', message: 'raw' }), 't:error.network')
   assert.equal(errorMessage(t, { code: 'switch-blocked', message: 'raw' }), 't:error.switchBlocked')
   assert.equal(errorMessage(t, { code: 'switch-failed', message: 'raw' }), 't:error.switchFailed')
+  assert.equal(errorMessage(t, { code: 'no-remote', message: 'raw' }), 't:error.noRemote')
+  assert.equal(errorMessage(t, { code: 'multiple-remotes', message: 'raw' }), 't:error.multipleRemotes')
   assert.equal(errorMessage(t, { code: 'unheard-of', message: 'host text' }), 'host text')
   assert.equal(
     errorMessage(t, { code: 'vcs-missing', message: 'jj is not available on this host.' }),
@@ -597,6 +599,13 @@ test('createApi sends sync as an uncancellable same-origin JSON POST and maps it
   assert.deepEqual(JSON.parse(init.body), { sessionId: 'session 1', repo: '/repo' })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a push short')
 
+  await api.sync('/repo', 'sync')
+  assert.deepEqual(JSON.parse(calls[1].init.body), { sessionId: 'session 1', repo: '/repo' })
+  for (const mode of ['pull', 'pull-rebase', 'push']) {
+    await api.sync('/repo', mode)
+    assert.deepEqual(JSON.parse(calls.at(-1).init.body), { sessionId: 'session 1', repo: '/repo', mode })
+  }
+
   const diverged = createApi('s', {
     fetchImpl: async () => ({
       ok: false,
@@ -671,6 +680,17 @@ test('syncMessage names what moved, preferring the push, and reports a level bra
   assert.equal(syncMessage(t, { upstream: 'up/x', pulled: 21, pushed: 0 }, 'ru'), 'sync.pulled.one:{"upstream":"up/x","count":"21"}')
   assert.equal(syncMessage(t, { upstream: 'up/x', pulled: 1, pushed: 0 }, 'zh'), 'sync.pulled.other:{"upstream":"up/x","count":"1"}')
   assert.equal(syncMessage(t, { upstream: 'up/x', pulled: 0, pushed: 0 }), 'sync.level:{"upstream":"up/x"}')
+  assert.equal(syncMessage(t, { upstream: 'up/x', pulled: 0, pushed: 0 }, 'en-US', 'pull'), 'sync.pullLevel:{"upstream":"up/x"}')
+  assert.equal(syncMessage(t, { upstream: 'up/x', pulled: 0, pushed: 0 }, 'en-US', 'pull-rebase'), 'sync.pullLevel:{"upstream":"up/x"}')
+  assert.equal(syncMessage(t, { upstream: 'up/x', pulled: 0, pushed: 0 }, 'en-US', 'push'), 'sync.level:{"upstream":"up/x"}')
+  assert.equal(syncMessage(t, { upstream: 'origin/topic', pulled: 0, pushed: 2, published: true }, 'en-US', 'push'),
+    'sync.published:{"upstream":"origin/topic"}')
+  assert.equal(syncMessage(t, { upstream: 'origin/main', pulled: 1, pushed: 0, rebased: true }, 'en-US', 'pull-rebase'),
+    'sync.rebased:{"upstream":"origin/main"}')
+  assert.equal(syncMessage(t, { upstream: 'origin/main', pulled: 3, pushed: 0, rebased: true }, 'en-US', 'pull-rebase'),
+    'sync.rebased:{"upstream":"origin/main"}')
+  assert.equal(syncMessage(t, { upstream: 'origin/main', pulled: 0, pushed: 2 }, 'en-US', 'push'),
+    'sync.pushed.other:{"upstream":"origin/main","count":"2"}')
   assert.equal(syncMessage(t, { pushed: -1, pulled: 'many' }), 'sync.level:{"upstream":""}', 'a malformed answer reads as level')
 })
 

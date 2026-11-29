@@ -19,6 +19,8 @@ import type { CommitActionMeta } from './commit.js'
 import { tagActionMeta } from './tag.js'
 import type { TagActionMeta } from './tag.js'
 import { stashActionMeta } from './stash.js'
+import { syncActionMeta } from './sync.js'
+import type { SyncActionMeta } from './sync.js'
 import type { RefMenuTarget } from './useRepoActions.js'
 import { useFloatingMenu } from './useFloatingMenu.js'
 import { RefBadge } from './ui.jsx'
@@ -30,13 +32,14 @@ const EXTRA_HEIGHT = 72
 const MARGIN = 8
 
 /** Descriptor metadata of any one action of any one target kind. */
-type AnyActionMeta = CommitActionMeta | TagActionMeta | BranchActionMeta | NonNullable<ReturnType<typeof stashActionMeta>>
+type AnyActionMeta = CommitActionMeta | TagActionMeta | BranchActionMeta | SyncActionMeta | NonNullable<ReturnType<typeof stashActionMeta>>
 
 /** Look up descriptor metadata for one action of one target kind. */
 function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta | undefined {
   if (kind === 'commit') return commitActionMeta(action)
   if (kind === 'tag') return tagActionMeta(action)
   if (kind === 'stash') return stashActionMeta(action)
+  if (kind === 'sync') return syncActionMeta(action)
   return branchActionMeta(action)
 }
 
@@ -77,6 +80,10 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
   if (target.kind === 'worktree') {
     return t(action === 'forget' ? 'worktree.forgetWorkspace'
       : target.commitBased ? 'worktree.removeWorkspace' : 'worktree.removeWorktree')
+  }
+  if (target.kind === 'sync') {
+    const meta = syncActionMeta(action)
+    return meta === undefined ? action : t(target.scope === 'all' ? meta.allLabelKey : meta.labelKey)
   }
   if (target.kind === 'branch' && action === 'merge') {
     return t('branch.merge', { branch: target.name })
@@ -149,6 +156,8 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   const position = menuPosition(target, size)
   const menuLabel = target.kind === 'worktree'
     ? t('worktree.actions', { name: target.name })
+    : target.kind === 'sync'
+    ? (target.scope === 'all' ? t('all.syncMenuLabel') : t('sync.menuLabel', { target: target.name }))
     : target.kind === 'commit'
     ? t('commit.menuLabel', { sha: target.name })
     : target.kind === 'stash'
@@ -181,7 +190,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           : <span className="vcs-ref-ops-name">{target.name}</span>}
         {target.kind === 'stash' ? (
           <span className="vcs-ref-ops-detail" title={target.stash.message || t('stash.untitled')}>{target.stash.message || t('stash.untitled')}</span>
-        ) : (target.kind === 'commit' || target.kind === 'worktree') && target.detail ? (
+        ) : (target.kind === 'commit' || target.kind === 'worktree' || target.kind === 'sync') && target.detail ? (
           <span className="vcs-ref-ops-detail" title={target.detail}>{target.detail}</span>
         ) : null}
         {target.kind === 'branch' && target.current ? <span className="vcs-ref-ops-current">{t('branch.current')}</span> : null}
@@ -195,8 +204,9 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         const destructive = target.kind === 'commit'
           ? isDestructiveCommitAction(action)
           : target.kind === 'stash' ? stashActionMeta(action)?.destructive === true
-            : target.kind === 'worktree' ? action === 'remove' : isDestructiveAction(action)
-        const disabledReason = target.disabledActions?.[action] ?? (target.kind === 'worktree' && busy ? t('error.busy') : undefined)
+            : target.kind === 'worktree' ? action === 'remove'
+              : target.kind === 'sync' ? false : isDestructiveAction(action)
+        const disabledReason = target.disabledActions?.[action] ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
         const disabled = busy || disabledReason !== undefined
         return (
           <div key={action}>
@@ -207,7 +217,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
               className={`vcs-menu-item vcs-ref-ops-item${destructive ? ' vcs-ref-ops-danger' : ''}`}
               data-ops-item=""
               aria-disabled={disabled ? 'true' : undefined}
-              aria-description={target.kind === 'worktree' ? disabledReason : undefined}
+              aria-description={target.kind === 'worktree' || target.kind === 'sync' ? disabledReason : undefined}
               title={disabledReason ?? label}
               onClick={() => { if (!disabled) onChoose(action) }}
             >

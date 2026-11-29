@@ -3226,8 +3226,10 @@ test('apply registers every GET and POST route inside the fence and honors enabl
   })
   await assert.rejects(fetchRoute.fetch(fetchRequest('auto')), { name: 'AbortError' })
   const manualFetch = await fetchRoute.fetch(fetchRequest('manual'))
-  assert.equal(manualFetch.status, 400)
-  assert.match((await manualFetch.json()).error.message, /configured remote/u)
+  assert.equal(manualFetch.status, 409)
+  const manualFetchBody = await manualFetch.json()
+  assert.equal(manualFetchBody.error.code, 'no-remote')
+  assert.match(manualFetchBody.error.message, /configured remote/u)
 
   const syncRoute = routes.find(r => r.path === '/api/vcs.sync')
   const syncResponse = await syncRoute.fetch(new Request('http://127.0.0.1/api/vcs.sync', {
@@ -5072,6 +5074,53 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
   assert.equal(git(remote, ['rev-parse', 'main']), git(local, ['rev-parse', 'HEAD']))
 })
 
+test('manual fetch prefers upstream remote, fetches all remotes when no upstream, and fails on zero remotes', async () => {
+  const sync = buildSyncFixture('fetch-multi-remote')
+  const { local, peer, remote, handlers, sessionId } = sync
+  const otherRemote = join(dirname(local), 'other-remote.git')
+  git(dirname(local), ['clone', '-q', '--bare', remote, otherRemote])
+  git(local, ['remote', 'add', 'other', otherRemote])
+  git(peer, ['remote', 'add', 'other', otherRemote])
+  const body = { sessionId, repo: realpathSync(local) }
+
+  commitLine(peer, 'file.txt', 'base\nstep1\n')
+  git(peer, ['push', '-q', 'origin', 'main'])
+  git(peer, ['push', '-q', 'other', 'main'])
+  const step1 = git(peer, ['rev-parse', 'HEAD'])
+
+  // With an upstream configured, manual fetch without a named remote targets only that upstream remote.
+  const targeted = await postFetch(handlers.fetch, { ...body, mode: 'manual' })
+  assert.equal(targeted.status, 200)
+  assert.equal(targeted.body.outcome, 'fetched')
+  assert.equal(targeted.body.remote, 'origin')
+  assert.equal('remotes' in targeted.body, false)
+  assert.equal(git(local, ['rev-parse', 'refs/remotes/origin/main']), step1)
+  assert.deepEqual(git(local, ['for-each-ref', '--format=%(refname)', 'refs/remotes/other/main']), '')
+
+  // Without an upstream, background auto fetch skips multiple remotes while manual fetch refreshes every remote.
+  git(local, ['branch', '--unset-upstream'])
+  commitLine(peer, 'file.txt', 'base\nstep1\nstep2\n')
+  git(peer, ['push', '-q', 'origin', 'main'])
+  git(peer, ['push', '-q', 'other', 'main'])
+  const step2 = git(peer, ['rev-parse', 'HEAD'])
+
+  assert.deepEqual(await postFetch(handlers.fetch, { ...body, mode: 'auto' }), { status: 200, body: { outcome: 'skipped' } })
+  const allRemotes = await postFetch(handlers.fetch, { ...body, mode: 'manual' })
+  assert.equal(allRemotes.status, 200)
+  assert.equal(allRemotes.body.outcome, 'fetched')
+  assert.deepEqual(allRemotes.body.remotes, ['origin', 'other'])
+  assert.equal(allRemotes.body.remote, 'origin')
+  assert.ok(allRemotes.body.nextEligibleAt > Date.now())
+  assert.equal(git(local, ['rev-parse', 'refs/remotes/origin/main']), step2)
+  assert.equal(git(local, ['rev-parse', 'refs/remotes/other/main']), step2)
+
+  git(local, ['remote', 'remove', 'origin'])
+  git(local, ['remote', 'remove', 'other'])
+  const noRemote = await postFetch(handlers.fetch, { ...body, mode: 'manual' })
+  assert.equal(noRemote.status, 409)
+  assert.equal(noRemote.body.error.code, 'no-remote')
+})
+
 test('fetch rejects untrusted request shape, skips unsafe background transports, and reports manual failure', async () => {
   const fixture = buildSyncFixture('fetch-rejections')
   const { local, remote, handlers, sessionId } = fixture
@@ -5286,6 +5335,159 @@ test('sync accepts only same-origin JSON POSTs for a discovered repository it ca
   })
   assert.equal(accepted.status, 200)
   assert.equal(accepted.body.pushed, 1)
+
+  for (const badMode of ['force', 123, 'fetch']) {
+    const rejected = await postSync(sync.handlers.sync, { ...body, mode: badMode })
+    assert.equal(rejected.status, 400)
+    assert.equal(rejected.body.error.code, 'bad-request')
+  }
+})
+
+test('sync pull fast-forwards only, never pushes ahead commits, and refuses divergence', async () => {
+  const sync = buildSyncFixture('sync-pull-mode')
+  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local), mode: 'pull' }
+
+  commitLine(sync.peer, 'peer.txt', 'peer1\n')
+  commitLine(sync.peer, 'peer.txt', 'peer2\n')
+  git(sync.peer, ['push', '-q', 'origin', 'main'])
+  const peerHead = git(sync.peer, ['rev-parse', 'HEAD'])
+
+  const ff = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(ff, { status: 200, body: { upstream: 'origin/main', pulled: 2, pushed: 0 } })
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD']), peerHead)
+
+  // Ahead only: pull stays a no-op and does not push local commits.
+  commitLine(sync.local, 'local.txt', 'local\n')
+  const localHead = git(sync.local, ['rev-parse', 'HEAD'])
+  const aheadNoop = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(aheadNoop, { status: 200, body: { upstream: 'origin/main', pulled: 0, pushed: 0 } })
+  assert.equal(git(sync.remote, ['rev-parse', 'main']), peerHead)
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD']), localHead)
+
+  // Diverged: pull refuses cleanly without merging or pushing.
+  commitLine(sync.peer, 'peer.txt', 'peer3\n')
+  git(sync.peer, ['push', '-q', 'origin', 'main'])
+  const divergedRemoteHead = git(sync.remote, ['rev-parse', 'main'])
+  const diverged = await postSync(sync.handlers.sync, body)
+  assert.equal(diverged.status, 409)
+  assert.equal(diverged.body.error.code, 'diverged')
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD']), localHead)
+  assert.equal(git(sync.remote, ['rev-parse', 'main']), divergedRemoteHead)
+})
+
+test('sync pull-rebase fast-forwards, rebases clean divergence, and aborts cleanly on conflict', async () => {
+  const sync = buildSyncFixture('sync-pull-rebase-mode')
+  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local), mode: 'pull-rebase' }
+
+  // Behind only: fast-forwards without reporting rebase.
+  commitLine(sync.peer, 'peer.txt', 'peer1\n')
+  git(sync.peer, ['push', '-q', 'origin', 'main'])
+  const behindHead = git(sync.peer, ['rev-parse', 'HEAD'])
+  const ff = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(ff, { status: 200, body: { upstream: 'origin/main', pulled: 1, pushed: 0 } })
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD']), behindHead)
+
+  // Diverged on disjoint files: rebases local commit onto upstream and does not push.
+  commitLine(sync.local, 'local.txt', 'local\n')
+  commitLine(sync.peer, 'peer.txt', 'peer2\n')
+  git(sync.peer, ['push', '-q', 'origin', 'main'])
+  const remoteAfterPeer2 = git(sync.remote, ['rev-parse', 'main'])
+  const rebased = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(rebased, { status: 200, body: { upstream: 'origin/main', pulled: 1, pushed: 0, rebased: true } })
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD^']), remoteAfterPeer2)
+  assert.equal(git(sync.remote, ['rev-parse', 'main']), remoteAfterPeer2)
+
+  // Diverged on the same file line: aborts rebase and leaves HEAD and worktree intact.
+  commitLine(sync.local, 'file.txt', 'base\nlocal-conflict\n')
+  commitLine(sync.peer, 'file.txt', 'base\npeer-conflict\n')
+  git(sync.peer, ['push', '-q', 'origin', 'main'])
+  const beforeConflictHead = git(sync.local, ['rev-parse', 'HEAD'])
+  const conflict = await postSync(sync.handlers.sync, body)
+  assert.equal(conflict.status, 409)
+  assert.equal(conflict.body.error.code, 'rebase-blocked')
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD']), beforeConflictHead)
+  assert.equal(await readFile(join(sync.local, 'file.txt'), 'utf8'), 'base\nlocal-conflict\n')
+  await assert.rejects(stat(join(sync.local, '.git', 'REBASE_HEAD')), { code: 'ENOENT' })
+  await assert.rejects(stat(join(sync.local, '.git', 'rebase-merge')), { code: 'ENOENT' })
+
+  // Pre-existing rebase in progress is refused immediately.
+  assert.throws(() => git(sync.local, ['rebase', 'origin/main']))
+  const inProgress = await postSync(sync.handlers.sync, body)
+  assert.equal(inProgress.status, 409)
+  assert.equal(inProgress.body.error.code, 'rebase-blocked')
+  git(sync.local, ['rebase', '--abort'])
+})
+
+test('sync push pushes without fetching and publishes unpublished branches when remote is unambiguous', async () => {
+  const sync = buildSyncFixture('sync-push-mode')
+  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local), mode: 'push' }
+
+  // Level returns 0 pushed; ahead pushes without fetching.
+  assert.deepEqual(await postSync(sync.handlers.sync, body), {
+    status: 200,
+    body: { upstream: 'origin/main', pulled: 0, pushed: 0 },
+  })
+  commitLine(sync.local, 'local.txt', 'local\n')
+  const localHead = git(sync.local, ['rev-parse', 'HEAD'])
+  assert.deepEqual(await postSync(sync.handlers.sync, body), {
+    status: 200,
+    body: { upstream: 'origin/main', pulled: 0, pushed: 1 },
+  })
+  assert.equal(git(sync.remote, ['rev-parse', 'main']), localHead)
+
+  // Peer advances upstream: push rejects non-ff without fetching or fast-forwarding.
+  git(sync.peer, ['pull', '-q', '--ff-only'])
+  commitLine(sync.peer, 'peer.txt', 'peer\n')
+  git(sync.peer, ['push', '-q', 'origin', 'main'])
+  const rejected = await postSync(sync.handlers.sync, body)
+  assert.equal(rejected.status, 502)
+  assert.equal(rejected.body.error.code, 'remote-failed')
+  assert.equal(git(sync.local, ['rev-parse', 'HEAD']), localHead)
+  assert.equal(git(sync.local, ['rev-parse', 'refs/remotes/origin/main']), localHead)
+
+  // Unpublished branch with a single remote publishes and sets upstream.
+  git(sync.local, ['checkout', '-qb', 'topic'])
+  commitLine(sync.local, 'topic.txt', 'topic1\n')
+  const topicHead = git(sync.local, ['rev-parse', 'HEAD'])
+  const published = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(published, { status: 200, body: { upstream: 'origin/topic', pulled: 0, pushed: 1, published: true } })
+  assert.equal(git(sync.remote, ['rev-parse', 'topic']), topicHead)
+  assert.equal(git(sync.local, ['config', '--get', 'branch.topic.remote']), 'origin')
+  assert.equal(git(sync.local, ['config', '--get', 'branch.topic.merge']), 'refs/heads/topic')
+
+  // Subsequent push on now-published branch uses normal push response without `published`.
+  assert.deepEqual(await postSync(sync.handlers.sync, body), {
+    status: 200,
+    body: { upstream: 'origin/topic', pulled: 0, pushed: 0 },
+  })
+
+  // Multiple remotes require remote.pushDefault or checkout.defaultRemote to publish.
+  const otherRemote = join(dirname(sync.local), 'other-remote.git')
+  git(dirname(sync.local), ['clone', '-q', '--bare', sync.remote, otherRemote])
+  git(sync.local, ['remote', 'add', 'other', otherRemote])
+  git(sync.local, ['checkout', '-qb', 'topic2'])
+  commitLine(sync.local, 'topic2.txt', 'topic2\n')
+  const ambiguous = await postSync(sync.handlers.sync, body)
+  assert.equal(ambiguous.status, 409)
+  assert.equal(ambiguous.body.error.code, 'multiple-remotes')
+
+  git(sync.local, ['config', 'checkout.defaultRemote', 'origin'])
+  const byCheckoutDefault = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(byCheckoutDefault, { status: 200, body: { upstream: 'origin/topic2', pulled: 0, pushed: 1, published: true } })
+
+  git(sync.local, ['checkout', '-qb', 'topic3'])
+  commitLine(sync.local, 'topic3.txt', 'topic3\n')
+  git(sync.local, ['config', 'remote.pushDefault', 'other'])
+  const byPushDefault = await postSync(sync.handlers.sync, body)
+  assert.deepEqual(byPushDefault, { status: 200, body: { upstream: 'other/topic3', pulled: 0, pushed: 5, published: true } })
+
+  // Zero remotes fail cleanly with 409 no-remote.
+  git(sync.local, ['checkout', '-qb', 'topic4'])
+  git(sync.local, ['remote', 'remove', 'origin'])
+  git(sync.local, ['remote', 'remove', 'other'])
+  const noRemote = await postSync(sync.handlers.sync, body)
+  assert.equal(noRemote.status, 409)
+  assert.equal(noRemote.body.error.code, 'no-remote')
 })
 
 test('sync is refused for a backend without the capability', { skip: !HAS_JJ }, async () => {

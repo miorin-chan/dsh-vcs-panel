@@ -10,6 +10,7 @@
  */
 
 import type { BranchOpAction } from './branch.js'
+import type { SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../lib/activity.js'
 import type { CommitNode as HistoryCommit, VcsRef } from '../lib/log.js'
 import type { OverviewRepository } from './overview/model.js'
@@ -451,6 +452,7 @@ export type FetchRequest = { mode: 'auto' } | { mode: 'manual'; remote?: string 
 export interface FetchAnswer {
   outcome: 'fetched' | 'skipped'
   remote?: string
+  remotes?: string[]
   nextEligibleAt?: number
 }
 
@@ -459,6 +461,8 @@ export interface SyncAnswer {
   upstream: string
   pulled: number
   pushed: number
+  rebased?: boolean
+  published?: boolean
 }
 
 /** The checked-out branch a switch landed on. */
@@ -651,8 +655,8 @@ export interface Api {
   stashOp<T extends StashRequest>(repo: string, request: T): Promise<StashResult<T>>
   /** One completed turn's recorded repository head and change totals. */
   turn(turn: number, seq?: number | null, signal?: AbortSignal): Promise<unknown>
-  /** Bring the checked-out branch level with its upstream. */
-  sync(repo: string): Promise<SyncAnswer>
+  /** Bring the checked-out branch level with its upstream, or run one pull/push mode. */
+  sync(repo: string, mode?: SyncMode): Promise<SyncAnswer>
   /** Fetch Git remote refs without synchronizing the checkout. */
   fetch(repo: string, request: FetchRequest): Promise<FetchAnswer>
   /** Stage or unstage a file, selected lines, or the files of a group or folder. */
@@ -957,8 +961,8 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
       return get('/api/vcs.turn', { turn, seq }, signal)
     },
 
-    sync(repo) {
-      return post('/api/vcs.sync', { repo })
+    sync(repo, mode) {
+      return post('/api/vcs.sync', mode === undefined || mode === 'sync' ? { repo } : { repo, mode })
     },
 
     fetch(repo, request) {

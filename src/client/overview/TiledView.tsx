@@ -15,13 +15,15 @@ import { BRANCH_ACTION_META } from '../branch.js'
 import { COMMIT_ACTION_META } from '../commit.js'
 import { formatCount, formatPlural } from '../format.js'
 import { resolveColor } from '../history/layout.js'
-import type { Notice, RepoWrite } from '../useRepoActions.js'
-import { tileDirectActions } from './directActions.js'
+import { SyncButton } from '../ui.jsx'
+import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
+import { repositorySync, tileDirectActions, writeReason } from './directActions.js'
 import type { TileDirectAction } from './directActions.js'
 import type { FilterId, LaneStep, PointerView, RepositoryView, Skeleton } from './model.js'
 import { elementWithData, FILTERS, LOUD_STATES, matchesFilter, STATE_RANK } from './model.js'
 import { STATE_KEYS, FILTER_KEYS } from './labels.js'
-import { arrows, fetchNote, headlineText, KindGlyph, pointerFacts } from './OverviewPane.jsx'
+import { arrows, fetchNote, headlineText, KindGlyph, pointerFacts, useSyncing } from './OverviewPane.jsx'
+import type { OverviewData } from './useOverview.js'
 import { reducedMotion, repositoryRects } from './motion.js'
 
 /** One repository's loaded history for its skeleton. */
@@ -51,6 +53,8 @@ export interface TiledControl {
 
 export interface TiledViewProps {
   columns: readonly TileColumn[]
+  overviewData: OverviewData
+  fetchUpdates: ReadonlyMap<string, number>
   cwd: string | null
   currentRepo: string | null
   expanded: readonly string[]
@@ -63,6 +67,8 @@ export interface TiledViewProps {
   onOpenTimeline: (path: string, pointer: PointerView | null) => void
   onExpand: (path: string) => void
   onCollapse: (path: string) => void
+  onSync: (path: string) => void
+  onSyncMenu: (target: Extract<SyncMenuOpenRequest, { scope: 'repository' }>, point: MenuPoint, restore: () => void) => void
   onPointerActions: (pointer: PointerView, point: { clientX: number, clientY: number }, element: HTMLElement | null) => void
   onDirectAction: (pointer: PointerView, action: TileDirectAction['action'], restore: () => void) => void
   control: Ref<TiledControl | null>
@@ -163,11 +169,19 @@ function worstState(view: RepositoryView | null): PointerView['state'] | null {
 }
 
 /** The header of one column. */
-function ColumnHead({ column, quiet, onCollapse, onOpen, t, locale }: {
+function ColumnHead({
+  column, quiet, syncing, write, notice, suppressNoticeRole, onCollapse, onOpen, onSync, onSyncMenu, t, locale,
+}: {
   column: TileColumn
   quiet: boolean
+  syncing: boolean
+  write: RepoWrite | undefined
+  notice: Notice | undefined
+  suppressNoticeRole: boolean
   onCollapse: () => void
   onOpen: () => void
+  onSync: () => void
+  onSyncMenu: (target: Extract<SyncMenuOpenRequest, { scope: 'repository' }>, point: MenuPoint) => void
   t: Translate
   locale?: string
 }) {
@@ -176,6 +190,10 @@ function ColumnHead({ column, quiet, onCollapse, onOpen, t, locale }: {
   const trunk = main?.branch === null || main?.branch === undefined ? null
     : view?.pointers.find(pointer => pointer.kind === 'branch' && pointer.name === main.branch) ?? null
   const fetch = view === null ? null : fetchNote(view, t, locale)
+  const sync = view === null ? null : repositorySync(view, column.entry.capabilities, write)
+  const syncBusyLabel = write !== undefined && (write.domain === 'sync' || write.domain === 'fetch')
+    ? t(writeReason(write))
+    : undefined
   const meta = [
     view?.directory === '' || view === null ? null : view.directory,
     view === null ? null : view.remotes.length === 0 ? t('overview.noRemote') : formatPlural(t, 'overview.remotes', view.remotes.length, locale),
@@ -186,6 +204,30 @@ function ColumnHead({ column, quiet, onCollapse, onOpen, t, locale }: {
     <header className="vcs-tile-head" tabIndex={-1}>
       <div className="vcs-tile-title">
         <h3 title={column.entry.path}>{column.entry.name}</h3>
+        {sync === null || view === null ? null : (
+          <SyncButton
+            className="vcs-overview-sync vcs-tile-sync"
+            upstream={sync.upstream}
+            ahead={sync.ahead}
+            behind={sync.behind}
+            syncing={syncing}
+            busyLabel={syncBusyLabel}
+            blocked={sync.blockedReason === undefined ? undefined : t(sync.blockedReason)}
+            onSync={onSync}
+            onMenu={point => {
+              onSyncMenu({
+                scope: 'repository',
+                repo: column.entry.path,
+                name: column.entry.name,
+                detail: sync.upstream ?? sync.branch,
+                upstream: sync.upstream,
+                hasRemotes: view.remotes.length > 0,
+              }, point)
+            }}
+            t={t}
+            locale={locale}
+          />
+        )}
         {quiet ? (
           <button type="button" className="vcs-icon-button" aria-label={t('tile.collapse')} title={t('tile.collapse')} onClick={onCollapse}>
             <svg className="vcs-icon" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M8 2 4 6l4 4" stroke="currentColor" strokeWidth="1.4" /></svg>
@@ -221,6 +263,16 @@ function ColumnHead({ column, quiet, onCollapse, onOpen, t, locale }: {
           })}
         </div>
       )}
+      {notice !== undefined && (notice.domain === 'sync' || notice.domain === 'fetch') ? (
+        <span
+          className="vcs-overview-sync-note vcs-tile-sync-note"
+          data-tone={notice.tone}
+          role={suppressNoticeRole ? undefined : notice.tone === 'info' ? 'status' : 'alert'}
+          title={notice.text}
+        >
+          {notice.text}
+        </span>
+      ) : null}
     </header>
   )
 }
@@ -297,7 +349,7 @@ function actionLabel(action: TileDirectAction['action'], t: Translate): string {
 }
 
 /** The selected pointer's facts and buttons. */
-function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActions, onDirectAction, t, locale }: {
+function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActions, onDirectAction, onSyncMenu, t, locale }: {
   pointer: PointerView
   view: RepositoryView
   cwd: string | null
@@ -306,6 +358,7 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
   onOpen: () => void
   onActions: (element: HTMLElement) => void
   onDirectAction: (action: TileDirectAction['action'], element: HTMLElement) => void
+  onSyncMenu: (element: HTMLElement, point: MenuPoint) => void
   t: Translate
   locale?: string
 }) {
@@ -339,12 +392,15 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
         {directActions.map(({ action, disabledReason }) => {
           const label = actionLabel(action, t)
           const reason = disabledReason === undefined ? undefined : t(disabledReason)
-          const title = reason ?? (action.domain === 'sync' && typeof pointer.upstream === 'string'
-            ? `${t('top.syncLabel', {
-              upstream: pointer.upstream,
-              ahead: formatCount(pointer.track?.ahead ?? 0, locale),
-              behind: formatCount(pointer.track?.behind ?? 0, locale),
-            })}\n${t('top.syncHint')}` : label)
+          const isSync = action.domain === 'sync'
+          const title = reason !== undefined
+            ? (isSync && disabledReason === 'top.syncNoUpstream' ? `${reason}\n${t('top.syncMenuHint')}` : reason)
+            : (isSync && typeof pointer.upstream === 'string'
+              ? `${t('top.syncLabel', {
+                upstream: pointer.upstream,
+                ahead: formatCount(pointer.track?.ahead ?? 0, locale),
+                behind: formatCount(pointer.track?.behind ?? 0, locale),
+              })}\n${t('top.syncHint')}` : label)
           return (
             <button
               key={action.kind}
@@ -355,6 +411,18 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
               aria-disabled={reason === undefined ? undefined : true}
               aria-description={reason}
               onClick={event => { if (reason === undefined) onDirectAction(action, event.currentTarget) }}
+              onContextMenu={!isSync ? undefined : event => {
+                event.preventDefault()
+                event.stopPropagation()
+                onSyncMenu(event.currentTarget, event)
+              }}
+              onKeyDown={!isSync ? undefined : event => {
+                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                event.preventDefault()
+                event.stopPropagation()
+                const rect = event.currentTarget.getBoundingClientRect()
+                onSyncMenu(event.currentTarget, { clientX: rect.left + 12, clientY: rect.top - 4 })
+              }}
             >
               <span>{label}</span>
             </button>
@@ -380,14 +448,16 @@ interface ActionOrigin {
 }
 
 export function TiledView({
-  columns, cwd, currentRepo, expanded, filter, focus, narrow, inFlight, notices, onFocusPointer, onOpenTimeline, onExpand,
-  onCollapse, onPointerActions, onDirectAction, control, t, locale,
+  columns, overviewData, fetchUpdates, cwd, currentRepo, expanded, filter, focus, narrow, inFlight, notices,
+  onFocusPointer, onOpenTimeline, onExpand, onCollapse, onSync, onSyncMenu, onPointerActions, onDirectAction,
+  control, t, locale,
 }: TiledViewProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const actionOriginRef = useRef<ActionOrigin | null>(null)
   const focusSelectionRef = useRef({ focus, onFocusPointer })
   focusSelectionRef.current = { focus, onFocusPointer }
   const [viewport, setViewport] = useState({ left: 0, width: 1, total: 1 })
+  const syncing = useSyncing(inFlight, overviewData, fetchUpdates)
 
   const renderedColumn = (repo: string) => elementWithData(scrollerRef.current, 'data-repository', repo)
   const restoreActionFocus = (origin: ActionOrigin) => {
@@ -466,9 +536,7 @@ export function TiledView({
   const focusedColumn = focused === null ? undefined : columns.find(column => column.view?.path === focused.repo)
   const focusedView = focusedColumn?.view ?? null
   const noticeRepo = focused?.repo ?? currentRepo
-  const result = notices.get(noticeRepo)
-  // The current repository's explicit Fetch result is announced in the top bar.
-  const notice = result?.domain === 'fetch' && noticeRepo === currentRepo ? undefined : result
+  const notice = notices.get(noticeRepo)
 
   const stop = (event: ReactMouseEvent) => { event.stopPropagation() }
 
@@ -507,7 +575,24 @@ export function TiledView({
               data-no-hit={filter !== null && !hit ? '' : undefined}
               aria-label={column.entry.name}
             >
-              <ColumnHead column={column} quiet={quiet} onCollapse={() => { onCollapse(path) }} onOpen={() => { onOpenTimeline(path, null) }} t={t} locale={locale} />
+              <ColumnHead
+                column={column}
+                quiet={quiet}
+                syncing={syncing.has(path)}
+                write={inFlight.get(path)}
+                notice={notices.get(path)}
+                suppressNoticeRole={path === noticeRepo}
+                onCollapse={() => { onCollapse(path) }}
+                onOpen={() => { onOpenTimeline(path, null) }}
+                onSync={() => { onSync(path) }}
+                onSyncMenu={(target, point) => {
+                  onSyncMenu(target, point, () => {
+                    renderedColumn(path)?.querySelector<HTMLElement>('.vcs-tile-sync')?.focus({ preventScroll: true })
+                  })
+                }}
+                t={t}
+                locale={locale}
+              />
               <ColumnBody column={column} focus={focus} filter={filter} cwd={cwd} onFocus={onFocusPointer} onActions={onPointerActions} t={t} locale={locale} />
             </section>
           )
@@ -538,6 +623,23 @@ export function TiledView({
                 actionOriginRef.current = opener
                 button.focus({ preventScroll: true })
                 onDirectAction(focused, action, () => { restoreActionFocus(opener) })
+              }}
+              onSyncMenu={(button, point) => {
+                const chips = Array.from(renderedColumn(focused.repo)?.querySelectorAll<HTMLElement>('[data-pointer-id]') ?? [])
+                const index = chips.findIndex(chip => chip.dataset.pointerId === focused.id)
+                const opener = {
+                  repo: focused.repo, pointerId: focused.id, button,
+                  successors: index < 0 ? [] : chips.slice(index + 1).map(chip => chip.dataset.pointerId ?? ''),
+                }
+                actionOriginRef.current = opener
+                onSyncMenu({
+                  scope: 'repository',
+                  repo: focused.repo,
+                  name: focusedView.name,
+                  detail: typeof focused.upstream === 'string' ? focused.upstream : focused.display,
+                  upstream: typeof focused.upstream === 'string' ? focused.upstream : null,
+                  hasRemotes: focusedView.remotes.length > 0,
+                }, point, () => { restoreActionFocus(opener) })
               }}
               t={t}
               locale={locale}

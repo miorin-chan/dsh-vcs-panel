@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { repositorySync, repositorySyncTargets, tileDirectActions } from '../lib/client/overview/directActions.js'
-import { runBatchSync } from '../lib/client/overview/batchSync.js'
+import { repositoryFetchTargets, repositorySync, repositorySyncTargets, tileDirectActions, writeReason } from '../lib/client/overview/directActions.js'
+import { runBatchFetch, runBatchSync } from '../lib/client/overview/batchSync.js'
 import { repositoryView } from '../lib/client/overview/model.js'
 import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../lib/vcs/capabilities.js'
 import type { RepositoryCapabilities, WorktreeInfo } from '../src/client/api.ts'
@@ -263,12 +263,20 @@ test('a repository row has no sync without the capability, a branch, commits, or
   assert.equal(repositorySync(syncRow({ pointers: [linked] }), GIT_CAPABILITIES, undefined), null, 'branch beyond the ref cap')
 })
 
-test('another write on the repository blocks its row sync, while a running sync does not', () => {
+test('another write on the repository blocks its row sync, while a running sync or fetch does not', () => {
   const row = syncRow({ main: { track: { ahead: 0, behind: 2 } } })
   assert.equal(repositorySync(row, GIT_CAPABILITIES, { domain: 'branch', action: 'push' })?.blockedReason, 'branch.pushing')
   assert.equal(repositorySync(row, GIT_CAPABILITIES, { domain: 'stage', action: 'stage' })?.blockedReason, 'stage.updatingIndex')
-  const running = repositorySync(row, GIT_CAPABILITIES, { domain: 'sync', action: 'sync' })
-  assert.ok(running !== null && !('blockedReason' in running))
+  const runningSync = repositorySync(row, GIT_CAPABILITIES, { domain: 'sync', action: 'sync' })
+  assert.ok(runningSync !== null && !('blockedReason' in runningSync))
+  const runningFetch = repositorySync(row, GIT_CAPABILITIES, { domain: 'fetch', action: 'fetch' })
+  assert.ok(runningFetch !== null && !('blockedReason' in runningFetch))
+
+  assert.equal(writeReason({ domain: 'sync', action: 'sync' }), 'top.syncing')
+  assert.equal(writeReason({ domain: 'sync', action: 'pull' }), 'sync.pulling')
+  assert.equal(writeReason({ domain: 'sync', action: 'pull-rebase' }), 'sync.rebasing')
+  assert.equal(writeReason({ domain: 'sync', action: 'push' }), 'sync.pushing')
+  assert.equal(writeReason({ domain: 'fetch', action: 'fetch' }), 'fetch.working')
 })
 
 test('batch targets include quiet repositories and tracking branches, but not ineligible entries', () => {
@@ -287,6 +295,29 @@ test('batch targets include quiet repositories and tracking branches, but not in
     { paths: [], ahead: 0, behind: 0 })
 })
 
+test('batch fetch targets include detached and unpublished Git repositories with at least one remote', () => {
+  const normal = syncRow()
+  const detachedRow = syncRow({ path: '/work/detached', primary: { branch: null } })
+  const unpublished = syncRow({ path: '/work/unpub', main: { upstream: null, track: null } })
+  const noRemotes = { ...syncRow({ path: '/work/local' }), remotes: [] }
+  const unregistered = { ...syncRow({ path: '/work/unreg' }), registered: false }
+  const unsupported = syncRow({ path: '/work/unsup', supported: false })
+  const jjRepo = { ...syncRow({ path: '/work/jj' }), vcs: 'jujutsu' }
+  const caps = new Map([
+    [normal.path, GIT_CAPABILITIES],
+    [detachedRow.path, GIT_CAPABILITIES],
+    [unpublished.path, GIT_CAPABILITIES],
+    [noRemotes.path, GIT_CAPABILITIES],
+    [unregistered.path, GIT_CAPABILITIES],
+    [unsupported.path, GIT_CAPABILITIES],
+    [jjRepo.path, JUJUTSU_CAPABILITIES],
+  ])
+  assert.deepEqual(
+    repositoryFetchTargets([normal, detachedRow, unpublished, noRemotes, unregistered, unsupported, jjRepo], caps),
+    [normal.path, detachedRow.path, unpublished.path],
+  )
+})
+
 test('batch sync continues after a failed or busy repository and reports the whole scope', async () => {
   const visited: string[] = []
   const result = await runBatchSync(['failed', 'busy', 'push', 'push', 'pull'], 6, async repo => {
@@ -297,4 +328,17 @@ test('batch sync continues after a failed or busy repository and reports the who
   })
   assert.deepEqual(visited, ['failed', 'busy', 'push', 'pull'])
   assert.deepEqual(result, { succeeded: 2, failed: ['failed'], skipped: 3, pushed: 3, pulled: 2 })
+})
+
+test('batch fetch tracks fetched, skipped, failed, and busy repositories cleanly', async () => {
+  const visited: string[] = []
+  const result = await runBatchFetch(['fetched', 'skipped', 'failed', 'busy'], 5, async repo => {
+    visited.push(repo)
+    if (repo === 'busy') return { started: false }
+    if (repo === 'failed') return { started: true, ok: false, error: { code: 'remote-failed' } }
+    if (repo === 'skipped') return { started: true, ok: true, value: { outcome: 'skipped' } }
+    return { started: true, ok: true, value: { outcome: 'fetched', remote: 'origin' } }
+  })
+  assert.deepEqual(visited, ['fetched', 'skipped', 'failed', 'busy'])
+  assert.deepEqual(result, { succeeded: 1, failed: ['failed'], skipped: 3, pushed: 0, pulled: 0 })
 })

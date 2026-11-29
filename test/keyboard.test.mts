@@ -3485,44 +3485,254 @@ test('overview rows sync their own repository in place and keep turning until th
   }
 })
 
-test('manual fetch chooses a remote for a detached overview repo without changing panel selection', async () => {
-  const beta = tileRepo(tileBeta, [], [tileTree(tileBeta, { branch: null })])
-  await withGitPanel([tileRepo(tileAlpha, []), beta], {
+const openContextMenu = (element, clientX = 20, clientY = 20) => {
+  element.props.onContextMenu({ clientX, clientY, preventDefault() {}, stopPropagation() {}, currentTarget: element })
+}
+
+test('overview rows open a context menu on Sync without changing panel selection and recover cleanly on failed fetch', async () => {
+  const beta = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 0 })
+  const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
+  let failBetaFetch = false
+  await withGitPanel([tileRepo(tileAlpha, []), beta, detached], {
     panelState: { tiled: false, overview: true },
-    read: query => query.pathname === '/api/vcs.remotes' ? { remotes: ['origin', 'upstream'], truncated: false } : {},
     write(path, body, json) {
-      assert.equal(path, '/api/vcs.fetch')
-      assert.equal(body.mode, 'manual')
-      return json({ outcome: 'fetched', remote: body.remote })
+      if (path === '/api/vcs.fetch') {
+        assert.equal(body.mode, 'manual')
+        if (failBetaFetch) return json({ error: { code: 'remote-failed' } }, 502)
+        return json({ outcome: 'fetched', remote: 'origin' })
+      }
+      assert.equal(path, '/api/vcs.sync')
+      return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
     },
-  }, async ({ harness, body, dialog, submit, reads, writes, sessionId }) => {
-    const row = () => body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
-    const action = () => row().querySelector('.vcs-fetch-button')
+  }, async ({ harness, body, dialog, reads, writes, sessionId }) => {
+    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
     const selected = () => textOf(body.querySelector('.vcs-repo-button'))
+    const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
     assert.equal(selected(), 'alpha')
-    assert.equal(row().querySelector('.vcs-sync'), null, 'detached repository cannot sync')
-    assert.ok(action(), 'fetch remains available')
+    assert.equal(body.querySelector('.vcs-fetch-button'), null, 'no standalone fetch buttons exist')
+    assert.equal(rowSync('/fixture/detached'), null, 'detached repository cannot sync')
+    assert.equal(rowSync(tileBeta).attributes.get('aria-haspopup'), undefined)
     // Let the initial watch catch-up settle before measuring the fetch's own reads.
     await new Promise(resolve => { setTimeout(resolve, 180) })
     await harness.settle()
     reads.overview.length = 0
-    harness.keyClick(action())
+
+    rowSync(tileBeta).focus()
+    harness.keyDown(rowSync(tileBeta), 'F10', { shiftKey: true })
     await harness.settle()
-    const select = dialog().querySelector('[id="vcs-fetch-remote"]')
-    assert.equal(select.props.value, '', 'multiple remotes require an explicit choice')
-    submit()
-    assert.deepEqual(writes, [])
-    select.props.onChange({ currentTarget: { value: 'upstream' } })
-    submit()
+    assert.equal(dialog(), null)
+    const items = menuItems()
+    assert.deepEqual(items.map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
+    harness.mouseClick(items[0])
     await harness.settle()
-    assert.deepEqual(writes, [['/api/vcs.fetch', { sessionId, repo: tileBeta, mode: 'manual', remote: 'upstream' }]])
+    assert.deepEqual(writes, [['/api/vcs.fetch', { sessionId, repo: tileBeta, mode: 'manual' }]])
     assert.equal(dialog(), null)
     assert.equal(selected(), 'alpha')
-    assert.equal(harness.document.activeElement, action())
-    assert.match(textOf(row().querySelector('[role="status"]')), /fetch\.fetched:.*upstream/u)
+    assert.ok(harness.document.activeElement === rowSync(tileBeta), 'focus returns to row sync button')
+    assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), 'true', 'keeps turning until the debounced overview reread finishes')
+    assert.match(textOf(row(tileBeta).querySelector('[role="status"]')), /fetch\.fetched:.*origin/u)
     await new Promise(resolve => { setTimeout(resolve, 430) })
+    await harness.settle()
+    assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), undefined, 'spinner clears once overview rereads')
     assert.ok(reads.overview.includes(tileBeta), 'the inactive repository is reread directly')
     assert.deepEqual(reads.overview, [tileBeta], 'fetch does not start another overview scan')
+
+    // Failed manual fetch stops turning immediately instead of waiting for a nonexistent reread.
+    failBetaFetch = true
+    openContextMenu(rowSync(tileBeta), 24, 32)
+    await harness.settle()
+    harness.mouseClick(menuItems()[0])
+    await harness.settle()
+    assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), undefined, 'spinner clears immediately when fetch fails')
+    assert.equal(textOf(row(tileBeta).querySelector('[role="alert"]')), 'error.remoteFailed')
+  })
+})
+
+test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push via context menu without aria-haspopup', async () => {
+  const unpub = tileRepo(tileAlpha, [], undefined, null)
+  unpub.pointers[0] = { ...unpub.pointers[0], upstream: null, track: null }
+  const beta = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 2 })
+  const holdAlpha = Promise.withResolvers()
+  try {
+    await withGitPanel([unpub, beta], {
+      panelState: { tiled: false, overview: true },
+      async write(path, body, json) {
+        if (path === '/api/vcs.fetch') {
+          if (body.repo === tileAlpha) {
+            await holdAlpha.promise
+            return json({ outcome: 'fetched', remote: 'origin', remotes: ['origin', 'upstream'] })
+          }
+          return json({ outcome: 'fetched', remote: 'origin' })
+        }
+        assert.equal(path, '/api/vcs.sync')
+        if (body.repo === tileAlpha && body.mode === 'push') {
+          unpub.pointers[0].upstream = 'origin/main'
+          unpub.pointers[0].track = { ahead: 0, behind: 0 }
+          return json({ upstream: 'origin/main', pulled: 0, pushed: 1, published: true })
+        }
+        if (body.mode === 'pull') return json({ upstream: 'origin/main', pulled: 2, pushed: 0 })
+        if (body.mode === 'pull-rebase') return json({ upstream: 'origin/main', pulled: 1, pushed: 0, rebased: true })
+        if (body.mode === 'push') return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
+        return json({ upstream: 'origin/main', pulled: 2, pushed: 1 })
+      },
+    }, async ({ harness, body, writes }) => {
+      const headerSync = () => body.querySelectorAll('.vcs-sync').find(el => !el.props.className.includes('vcs-overview-sync'))
+      const rowSync = path => body.querySelector(`[data-overview-key="repo:${path}"]`)?.querySelector('.vcs-overview-sync')
+      const menu = () => body.querySelector('.vcs-ref-ops')
+      const menuItems = () => menu()?.querySelectorAll('[data-ops-item]') ?? []
+
+      assert.equal(body.querySelector('.vcs-fetch-button'), null)
+      assert.equal(headerSync().attributes.get('aria-haspopup'), undefined)
+      assert.equal(headerSync().attributes.get('aria-disabled'), 'true', 'left-click disabled without upstream')
+
+      // Without an upstream, right-click opens the menu with Fetch and Push enabled, and Pull / Pull (rebase) disabled.
+      openContextMenu(headerSync(), 20, 30)
+      await harness.settle()
+      const noUpstreamItems = menuItems()
+      assert.deepEqual(noUpstreamItems.map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
+      assert.equal(noUpstreamItems[0].attributes.get('aria-disabled'), undefined)
+      assert.equal(noUpstreamItems[1].attributes.get('aria-disabled'), 'true')
+      assert.equal(noUpstreamItems[1].attributes.get('title'), 'top.syncNoUpstream')
+      assert.equal(noUpstreamItems[2].attributes.get('aria-disabled'), 'true')
+      assert.equal(noUpstreamItems[3].attributes.get('aria-disabled'), undefined)
+
+      // Push publishes the unpublished branch and restores focus to the header Sync button.
+      harness.mouseClick(noUpstreamItems[3])
+      await harness.settle()
+      assert.deepEqual(writes[0], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
+      assert.ok(harness.document.activeElement === headerSync(), 'focus returns to header Sync button')
+      assert.match(textOf(body.querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
+
+      // Start an in-flight fetch on Alpha, verify Beta's sync menu is NOT disabled by Alpha's write lock.
+      openContextMenu(headerSync(), 20, 30)
+      await harness.settle()
+      harness.mouseClick(menuItems()[0])
+      await harness.settle()
+      assert.equal(headerSync().attributes.get('aria-busy'), 'true')
+
+      openContextMenu(rowSync(tileBeta), 20, 40)
+      await harness.settle()
+      assert.ok(menuItems().every(item => item.attributes.get('aria-disabled') === undefined),
+        'repo A write must not lock repo B sync menu')
+      harness.mouseClick(menuItems()[2])
+      await harness.settle()
+      assert.deepEqual(writes.at(-1), ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileBeta, mode: 'pull-rebase' }])
+
+      holdAlpha.resolve()
+      await harness.settle()
+      assert.equal(textOf(body.querySelector('.vcs-notice')), 'fetch.fetched:{"remote":"origin, upstream"}')
+    })
+  } finally {
+    holdAlpha.resolve()
+  }
+})
+
+test('All repositories sync button context menu fetches detached repos and runs batch pull, rebase, and push', async () => {
+  const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 2 })
+  const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
+  await withGitPanel([alpha, detached], {
+    panelState: { tiled: false, overview: true },
+    write(path, body, json) {
+      if (path === '/api/vcs.fetch') return json({ outcome: 'fetched', remote: 'origin' })
+      assert.equal(path, '/api/vcs.sync')
+      if (body.mode === 'pull-rebase') return json({ upstream: 'origin/main', pulled: 2, pushed: 0, rebased: true })
+      return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
+    },
+  }, async ({ harness, body, writes }) => {
+    const allSync = () => body.querySelector('[data-all-repositories]').querySelector('.vcs-sync')
+    const summary = () => body.querySelector('[data-all-repositories]').querySelector('[role="status"]')
+    const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
+
+    assert.equal(allSync().attributes.get('aria-haspopup'), undefined)
+    allSync().focus()
+    harness.keyDown(allSync(), 'F10', { shiftKey: true })
+    await harness.settle()
+    const items = menuItems()
+    assert.deepEqual(items.map(textOf), ['all.menuFetch', 'all.menuPull', 'all.menuPullRebase', 'all.menuPush'])
+    harness.mouseClick(items[0])
+    await harness.settle()
+    assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.fetch').map(([, payload]) => payload.repo),
+      [tileAlpha, '/fixture/detached'])
+    assert.ok(harness.document.activeElement === allSync(), 'focus returns to All repositories Sync button')
+    assert.match(textOf(summary()), /all\.fetchResult:\{"succeeded":"2","failed":"0","skipped":"0"\}/u)
+
+    openContextMenu(allSync(), 20, 20)
+    await harness.settle()
+    harness.mouseClick(menuItems()[2])
+    await harness.settle()
+    assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.sync').map(([, payload]) => [payload.repo, payload.mode]),
+      [[tileAlpha, 'pull-rebase']])
+    assert.match(textOf(summary()), /all\.pullRebaseResult:\{"succeeded":"1","failed":"0","skipped":"1"\}/u)
+    assert.match(textOf(summary()), /all\.pulledCommits\.other:\{"count":"2"\}/u)
+
+    openContextMenu(allSync(), 20, 20)
+    await harness.settle()
+    harness.mouseClick(menuItems()[3])
+    await harness.settle()
+    assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.sync').at(-1)?.[1].mode, 'push')
+    assert.match(textOf(summary()), /all\.pushResult:\{"succeeded":"1","failed":"0","skipped":"1"\}/u)
+    assert.match(textOf(summary()), /all\.pushedCommits\.one:\{"count":"1"\}/u)
+  })
+})
+
+test('tiled column headers and action bar sync button expose sync and context menu actions in place', async () => {
+  const unpub = tileRepo(tileAlpha, [], undefined, null)
+  unpub.pointers[0] = { ...unpub.pointers[0], upstream: null, track: null }
+  const beta = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
+  await withGitPanel([unpub, beta], {
+    expanded: [tileAlpha],
+    write(path, body, json) {
+      if (path === '/api/vcs.fetch') return json({ outcome: 'fetched', remote: 'origin' })
+      assert.equal(path, '/api/vcs.sync')
+      if (body.mode === 'push') return json({ upstream: 'origin/main', pulled: 0, pushed: 1, published: true })
+      return json({ upstream: 'origin/main', pulled: 2, pushed: 0 })
+    },
+  }, async ({ harness, body, chip, action, bar, writes }) => {
+    const colSync = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync')
+    const colNote = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync-note')
+    const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
+
+    assert.equal(body.querySelector('.vcs-fetch-button'), null)
+    assert.ok(colSync(tileAlpha))
+    assert.ok(colSync(tileBeta))
+    assert.equal(colSync(tileBeta).attributes.get('aria-haspopup'), undefined)
+
+    // Left-click tiled column Sync syncs that repository directly and shows column notice.
+    harness.mouseClick(colSync(tileBeta))
+    await harness.settle()
+    assert.deepEqual(writes[0], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileBeta }])
+    assert.match(textOf(colNote(tileBeta)), /^sync\.pulled\.other:/u)
+
+    // Right-click tiled column Sync runs Fetch in place and restores focus to column Sync button.
+    colSync(tileBeta).focus()
+    openContextMenu(colSync(tileBeta), 20, 20)
+    await harness.settle()
+    assert.deepEqual(menuItems().map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
+    harness.mouseClick(menuItems()[0])
+    await harness.settle()
+    assert.deepEqual(writes[1], ['/api/vcs.fetch', { sessionId: 'tiled-git', repo: tileBeta, mode: 'manual' }])
+    assert.ok(harness.document.activeElement === colSync(tileBeta), 'focus returns to tiled column Sync button')
+    assert.equal(textOf(colNote(tileBeta)), 'fetch.fetched:{"remote":"origin"}')
+
+    // ActionBar sync button (even when disabled for left-click due to no upstream) opens menu via Shift+F10 and publishes.
+    harness.mouseClick(chip(tileAlpha, 'main'))
+    await harness.settle()
+    const syncBarBtn = action('sync')
+    assert.equal(syncBarBtn.attributes.get('aria-disabled'), 'true')
+    assert.equal(syncBarBtn.attributes.get('aria-haspopup'), undefined)
+    syncBarBtn.focus()
+    harness.keyDown(syncBarBtn, 'F10', { shiftKey: true })
+    await harness.settle()
+    const items = menuItems()
+    assert.equal(items[0].attributes.get('aria-disabled'), undefined)
+    assert.equal(items[1].attributes.get('aria-disabled'), 'true')
+    assert.equal(items[2].attributes.get('aria-disabled'), 'true')
+    assert.equal(items[3].attributes.get('aria-disabled'), undefined)
+    harness.mouseClick(items[3])
+    await harness.settle()
+    assert.deepEqual(writes[2], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
+    assert.match(textOf(bar().querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
   })
 })
 
