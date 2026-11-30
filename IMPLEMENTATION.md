@@ -36,7 +36,7 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
 | `POST /api/vcs.sync` | JSON 请求体 `{ sessionId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push' }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON 请求体 `{ sessionId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
 | `POST /api/vcs.worktree` | JSON `{ sessionId, repo, action: 'create', path, mode?, name?, revision? }` 或 `{ sessionId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
-| `POST /api/vcs.branch` | JSON 请求体 `{ sessionId, repo, action, branch, name?, local?, force? }` | 本地：`rename` → `{ from, branch }`；`delete` → `{ branch }`；`merge` → `{ branch, current, result }`；`rebase` → `{ branch, current }`；`push` → `{ branch, upstream, pushed }`。远程：`checkout-remote` → `{ branch, local }`；`delete-remote` → `{ branch }`；`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
+| `POST /api/vcs.branch` | JSON 请求体 `{ sessionId, repo, action, branch, name?, local?, force?, fastForward? }` | 本地：`rename` → `{ from, branch }`；`delete` → `{ branch }`；`merge` → `{ branch, current, result }`；`rebase` → `{ branch, current }`；`push` → `{ branch, upstream, pushed }`。远程：`checkout-remote` → `{ branch, local, result?, switched? }`；`delete-remote` → `{ branch }`；`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
 | `POST /api/vcs.tag` | JSON 请求体 `{ sessionId, repo, action, tag, remote? }` | `delete` → `{ tag }`；`push` → `{ tag, remote, pushed }`（仅 `capabilities.tagOps` 为真时可用） |
 | `POST /api/vcs.commit-op` | JSON 请求体 `{ sessionId, repo, action, sha, name?, message?, mode?, checkout? }` | `tag` → `{ tag, sha }`；`branch` → `{ branch, sha, checkedOut?: true }`；`checkout` → `{ sha }`；`cherry-pick` / `revert` / `drop` / `rebase` → `{ sha, current }`；`merge` → `{ sha, current, result }`；`reset` → `{ sha, current, mode }`（仅 `capabilities.commitOps` 为真时可用） |
 | `POST /api/vcs.stash` | JSON 请求体含 `sessionId`、`repo`、`action`；`push` 带 `message?`、`untracked`，`apply` 带 `sha`、`index`、`drop`，`branch` 带 `sha`、`name`，`drop` 带 `sha` | 均返回 `{ sha, selector }`；`apply` 另带 `dropped`，`branch` 另带 `branch`（仅 `capabilities.stashOps` 为真时可用） |
@@ -138,9 +138,9 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
   请求体中的 `sessionId` 与 `repo` 再走与读取相同的会话与仓库白名单。
   切换的 `branch` 与分支操作的 `branch`、`name`、`local` 必须是字符串：拒绝空串、
   超过 255 字符、空白或控制字符、`-` 前缀。
-  `vcs.branch` 的 `action` 必须是 `rename`、`delete`、`merge`、`rebase`、`push`、
-  `checkout-remote`、`delete-remote`、`merge-remote` 或 `pull-remote` 之一；`name` 只用于 `rename`，
-  `local` 只用于 `checkout-remote`，`force` 只用于 `delete` 且必须是布尔值。
+  `vcs.branch` 的 `action` 必须是 `rename`、`delete`、`merge`、`rebase`、`push`、`checkout-remote`、
+  `delete-remote`、`merge-remote` 或 `pull-remote` 之一；`name` 只用于 `rename`，`local` 只用于 `checkout-remote`，
+  `fastForward` 只用于 `checkout-remote` 且必须是布尔值，`force` 只用于 `delete` 且必须是布尔值。
   本地分支操作的目标必须命中该仓库的本地分支列表；
   重命名与远程检出的新名字还要通过 `git check-ref-format refs/heads/<name>`。
   远程分支操作的目标必须由后端按 `git remote` 的最长远程名切分，并命中一个真实、
@@ -183,7 +183,8 @@ Host 端为无运行时依赖的 Node ESM 插件，注入 `['connection', 'sessi
 | `worktree-dirty` / `worktree-unreferenced` / `worktree-stale` | 409 | 工作树含不能安全保留的状态或文件、分离 `HEAD` 上有未保全的提交，或目标自确认后已变化 |
 | `worktree-unsupported` / `worktree-failed` / `worktree-partial` | 409 | 后端能力不足、操作未完成，或仅部分变更已发生 |
 | `branch-invalid` | 400 | 重命名的新名字不是有效分支名 |
-| `branch-exists` | 409 | 重命名的新名字已存在 |
+| `branch-exists` | 409 | 重命名的新名字已存在，或未开启快进时远程分支检出的本地名已存在 |
+| `branch-not-fast-forward` | 409 | 远程分支检出开启快进时，现有本地分支无法快进到该远程分支（领先、分叉或无共同祖先） |
 | `branch-unmerged` | 409 | 删除的分支未完全合并；客户端据此升级为二次确认 |
 | `branch-in-use` | 409 | 目标分支已在另一个工作树检出，或试图删除当前分支 |
 | `merge-blocked` | 409 | 合并被冲突、本地改动或未完成的合并阻止；自己发起的合并会中止，已存在的合并不被触碰 |
@@ -277,8 +278,15 @@ Git 工作树预览保留 Git 的读取能力。
   本地分支方法先经 `requireLocalBranch` 确认目标，当前分支上的删除直接返回 `branch-in-use`。 远
   程分支方法先用 `remoteNames`（`git remote`）按最长远程名切分 `remote/branch`，
   再用 `for-each-ref` 确认 `refs/remotes/<remote>/<branch>` 存在且不是符号引用；`refs/remotes/<remote>/HEAD` 一律拒绝。
-  `checkoutGitRemoteBranch` 用 `git switch --no-guess --quiet --track -c <local> refs/remotes/<remote>/<branch>` 创建
-  跟踪本地分支并检出，本地名已存在或无效时分别返回 `branch-exists` / `branch-invalid`，切换受阻返回 `switch-blocked`。
+  `checkoutGitRemoteBranch` 先经 `for-each-ref` 精确匹配 `refs/heads/<local>` 检查本地分支是否存在：
+  不存在时用 `git switch --no-guess --quiet --track -c <local> refs/remotes/<remote>/<branch>` 创建跟踪本地分支并检出；
+  若已存在，仅当 `fastForward` 为真时继续检查工作树占用与 `merge-base --is-ancestor`，
+  可快进且为当前分支时用 `git merge --ff-only` 原地快进，
+  非当前分支时用 `git switch --no-guess --quiet --no-track -C <local> <targetSha>` 保留原
+  有上游配置并切换（与目标同一提交时直接切换或原样返回 `up-to-date`）。
+  不可快进返回 `branch-not-fast-forward`，已在另一工作树检出返回 `branch-in-use`，
+  本地名已存在（未选快进）或无效时分别返回 `branch-exists` / `branch-invalid`，
+  切换或进行中操作受阻返回 `switch-blocked`。
   `deleteGitRemoteBranch` 执行 `git push --porcelain <remote> --delete refs/heads/<branch>`，
   成功后删除对应的远程跟踪引用；远程拒绝返回 `remote-failed`。 `mergeGitRemoteBranch` 复用本地合并的冲突中止逻辑，
   只是目标 ref 换成远程跟踪引用。 `pullGitRemoteBranch` 先用

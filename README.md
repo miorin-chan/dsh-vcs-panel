@@ -136,7 +136,9 @@ The DeepSeek Harness interface is shown in Chinese.
 - **Remote branch actions.** Right-click a remote branch badge in history or click/activate it
   in the commit detail header (such as `origin/topic`) for Checkout Branch, Delete Remote Branch,
   Merge into current branch, and Pull into current branch.
-  Checkout asks for the local name, creates a branch that tracks the remote, and checks it out.
+  Checkout asks for the local name, creates a branch that tracks the remote, and checks it out;
+  when a local branch with that name already exists (and is not checked out in another worktree),
+  it also offers an option to fast-forward that branch to the remote branch instead.
   Delete removes the branch on its remote after confirmation and drops the stale tracking ref.
   Merge and pull use the same conflict-abort rules as local merges;
   pull fetches the named remote branch first, then merges it.

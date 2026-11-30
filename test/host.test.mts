@@ -4140,6 +4140,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: '-bad' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'bad..name' }), 400, 'branch-invalid'],
+    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'topic', fastForward: 'yes' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete-remote', branch: 'main' }), 409, 'remote-branch-missing'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'pull-remote', branch: 'origin/HEAD' }), 409, 'remote-branch-missing'],
   ]
@@ -4307,6 +4308,217 @@ test('remote branch checkout creates a tracking branch and refuses bad targets',
   })
   assert.equal(remoteHead.status, 409)
   assert.equal(remoteHead.body.error.code, 'remote-branch-missing')
+})
+
+test('remote branch checkout fast-forwards an existing local branch and refuses non-FF, dirty, or occupied targets', async () => {
+  const action = buildActionFixture('remote-checkout-ff')
+  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+
+  // A sibling or child-prefixed branch must not confuse exact local branch inspection.
+  git(action.repo, ['branch', 'plain-extra', action.unmergedSha])
+  git(action.repo, ['branch', 'team/sub', action.baseSha])
+  git(action.repo, ['config', 'branch.plain.remote', 'origin'])
+  git(action.repo, ['config', 'branch.plain.merge', 'refs/heads/plain'])
+
+  const prefixOnly = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'team',
+    fastForward: true,
+  })
+  assert.equal(prefixOnly.status, 409)
+  assert.equal(prefixOnly.body.error.code, 'switch-failed')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/team/sub']), action.baseSha)
+
+  // 1. Fast-forward a non-current local branch behind the remote, preserving its upstream config.
+  const ffSwitched = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'plain',
+    fastForward: true,
+  })
+  assert.equal(ffSwitched.status, 200)
+  assert.deepEqual(ffSwitched.body, {
+    branch: 'origin/remote-tracking',
+    local: 'plain',
+    result: 'fast-forward',
+    switched: true,
+  })
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'plain')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain']), action.trackingSha)
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain-extra']), action.unmergedSha)
+  assert.equal(git(action.repo, ['config', '--get', 'branch.plain.remote']), 'origin')
+  assert.equal(git(action.repo, ['config', '--get', 'branch.plain.merge']), 'refs/heads/plain')
+
+  // 2. Up-to-date non-current branch switches cleanly without changing its commit.
+  git(action.repo, ['switch', '-q', 'main'])
+  const upToDateSwitched = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'plain',
+    fastForward: true,
+  })
+  assert.equal(upToDateSwitched.status, 200)
+  assert.deepEqual(upToDateSwitched.body, {
+    branch: 'origin/remote-tracking',
+    local: 'plain',
+    result: 'up-to-date',
+    switched: true,
+  })
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'plain')
+
+  // 3. Up-to-date current branch reports switched: false.
+  const upToDateCurrent = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'plain',
+    fastForward: true,
+  })
+  assert.equal(upToDateCurrent.status, 200)
+  assert.deepEqual(upToDateCurrent.body, {
+    branch: 'origin/remote-tracking',
+    local: 'plain',
+    result: 'up-to-date',
+    switched: false,
+  })
+
+  // 4. Fast-forward the currently checked-out branch in place, preserving upstream config.
+  git(action.repo, ['switch', '-q', 'main'])
+  const ffCurrent = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'main',
+    fastForward: true,
+  })
+  assert.equal(ffCurrent.status, 200)
+  assert.deepEqual(ffCurrent.body, {
+    branch: 'origin/remote-tracking',
+    local: 'main',
+    result: 'fast-forward',
+    switched: false,
+  })
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'main')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/main']), action.trackingSha)
+  assert.equal(git(action.repo, ['config', '--get', 'branch.main.remote']), 'origin')
+  assert.equal(git(action.repo, ['config', '--get', 'branch.main.merge']), 'refs/heads/main')
+
+  // 5. fastForward: true on a brand-new local name still creates a tracking branch cleanly.
+  const brandNew = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-topic',
+    local: 'brand-new',
+    fastForward: true,
+  })
+  assert.equal(brandNew.status, 200)
+  assert.deepEqual(brandNew.body, { branch: 'origin/remote-topic', local: 'brand-new' })
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'brand-new')
+  assert.equal(git(action.repo, ['config', '--get', 'branch.brand-new.remote']), 'origin')
+  assert.equal(git(action.repo, ['config', '--get', 'branch.brand-new.merge']), 'refs/heads/remote-topic')
+
+  // 6. Ahead local branch is refused with branch-not-fast-forward and leaves refs untouched.
+  const ahead = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/main',
+    local: 'tracking',
+    fastForward: true,
+  })
+  assert.equal(ahead.status, 409)
+  assert.equal(ahead.body.error.code, 'branch-not-fast-forward')
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'brand-new')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/tracking']), action.trackingSha)
+
+  // 7. Diverged local branch is refused with branch-not-fast-forward and leaves refs untouched.
+  const diverged = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-topic',
+    local: 'unmerged',
+    fastForward: true,
+  })
+  assert.equal(diverged.status, 409)
+  assert.equal(diverged.body.error.code, 'branch-not-fast-forward')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/unmerged']), action.unmergedSha)
+
+  // 8. Dirty working tree conflicting with target commit blocks non-current fast-forward atomically.
+  git(action.repo, ['branch', 'plain2', action.baseSha])
+  git(action.repo, ['switch', '-q', 'merged'])
+  writeFileSync(join(action.repo, 'base.txt'), 'dirty\n')
+  const dirtyNonCurrent = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'plain2',
+    fastForward: true,
+  })
+  assert.equal(dirtyNonCurrent.status, 409)
+  assert.equal(dirtyNonCurrent.body.error.code, 'switch-blocked')
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'merged')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain2']), action.baseSha)
+  assert.equal(await readFile(join(action.repo, 'base.txt'), 'utf8'), 'dirty\n')
+
+  // 9. Dirty working tree conflicting on the current branch blocks fast-forward in place.
+  git(action.repo, ['checkout', '--', 'base.txt'])
+  git(action.repo, ['switch', '-q', 'plain2'])
+  writeFileSync(join(action.repo, 'base.txt'), 'dirty-current\n')
+  const dirtyCurrent = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'plain2',
+    fastForward: true,
+  })
+  assert.equal(dirtyCurrent.status, 409)
+  assert.equal(dirtyCurrent.body.error.code, 'switch-blocked')
+  assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'plain2')
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain2']), action.baseSha)
+  assert.equal(await readFile(join(action.repo, 'base.txt'), 'utf8'), 'dirty-current\n')
+
+  // 10. Branch checked out in a linked worktree is refused with branch-in-use.
+  git(action.repo, ['checkout', '--', 'base.txt'])
+  git(action.repo, ['switch', '-q', 'main'])
+  const wtDir = join(dirname(action.repo), 'wt-plain2')
+  git(action.repo, ['worktree', 'add', '-q', wtDir, 'plain2'])
+  try {
+    const occupied = await postBranchOp(action.handlers.branchOp, {
+      ...body,
+      action: 'checkout-remote',
+      branch: 'origin/remote-tracking',
+      local: 'plain2',
+      fastForward: true,
+    })
+    assert.equal(occupied.status, 409)
+    assert.equal(occupied.body.error.code, 'branch-in-use')
+    assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain2']), action.baseSha)
+  } finally {
+    git(action.repo, ['worktree', 'remove', '--force', wtDir])
+  }
+
+  // 11. Active in-progress merge blocks fast-forward without disturbing MERGE_HEAD.
+  git(action.repo, ['branch', 'plain3', action.baseSha])
+  try {
+    git(action.repo, ['merge', 'conflict'])
+  } catch {
+    // Conflict sets up MERGE_HEAD.
+  }
+  const mergeHead = git(action.repo, ['rev-parse', 'MERGE_HEAD'])
+  const duringMerge = await postBranchOp(action.handlers.branchOp, {
+    ...body,
+    action: 'checkout-remote',
+    branch: 'origin/remote-tracking',
+    local: 'plain3',
+    fastForward: true,
+  })
+  assert.equal(duringMerge.status, 409)
+  assert.equal(duringMerge.body.error.code, 'switch-blocked')
+  assert.equal(git(action.repo, ['rev-parse', 'MERGE_HEAD']), mergeHead)
+  assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain3']), action.baseSha)
 })
 
 test('the log attaches remote and branch names to remote-tracking refs', async () => {

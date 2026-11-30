@@ -1076,9 +1076,14 @@ export function createHandlers(ctx: HandlersContext, {
       name = body.name
     }
     let local: string | undefined
+    let fastForward = false
     if (action === 'checkout-remote') {
       if (!isRefName(body.local)) throw badRequest('local must name the new local branch.')
+      if (body.fastForward !== undefined && typeof body.fastForward !== 'boolean') {
+        throw badRequest('fastForward must be a boolean.')
+      }
       local = body.local
+      fastForward = body.fastForward === true
     }
     let force = false
     if (action === 'delete') {
@@ -1096,6 +1101,7 @@ export function createHandlers(ctx: HandlersContext, {
       name,
       local,
       force,
+      fastForward,
     }, request.signal), { considerHistory: BRANCH_HISTORY_ACTIONS.has(action), domains: action === 'delete' ? [HISTORY] : REFS })
   }
 

@@ -292,6 +292,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'switch-failed': 'error.switchFailed',
   'branch-invalid': 'error.branchInvalid',
   'branch-exists': 'error.branchExists',
+  'branch-not-fast-forward': 'error.branchNotFastForward',
   'branch-unmerged': 'error.branchUnmerged',
   'branch-in-use': 'error.branchInUse',
   'merge-blocked': 'error.mergeBlocked',
@@ -399,6 +400,16 @@ export function branchOpMessage(t: Translate, action: BranchOpAction, branch: st
   if (action === 'delete') return t('branch.deleted', { branch })
   if (action === 'checkout-remote') {
     const local = typeof result?.local === 'string' && result.local !== '' ? result.local : branch
+    if (result?.result === 'fast-forward') {
+      return result.switched === false
+        ? t('branch.fastForwarded', { current: local, branch })
+        : t('branch.fastForwardedRemoteCheckout', { branch, local })
+    }
+    if (result?.result === 'up-to-date') {
+      return result.switched === false
+        ? t('branch.checkedOutRemoteUpToDateCurrent', { branch, local })
+        : t('branch.checkedOutRemoteUpToDate', { branch, local })
+    }
     return t('branch.checkedOutRemote', { branch, local })
   }
   if (action === 'delete-remote') return t('branch.deletedRemote', { branch })
@@ -456,6 +467,7 @@ export interface BranchOpResult {
   readonly upstream?: string
   readonly pushed?: boolean
   readonly result?: string
+  readonly switched?: boolean
 }
 
 export type CommitOpAction = 'tag' | 'branch' | 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase' | 'reset'

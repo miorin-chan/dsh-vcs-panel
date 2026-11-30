@@ -2,10 +2,11 @@
  * Git branch operations for local and remote-tracking branches.
  *
  * Local branches can be renamed, deleted, merged, rebased, or pushed. A remote
- * branch can be checked out as a tracking local branch, deleted on its remote,
+ * branch can be checked out as a tracking local branch (or fast-forward an
+ * existing local branch when requested), deleted on its remote,
  * merged into the current branch, or fetched and merged into it. Each operation
- * changes exactly the ref the menu names (and, for a remote checkout, the new
- * local branch) and leaves every other ref alone. Push and remote delete never
+ * changes exactly the ref the menu names (and, for a remote checkout, the
+ * target local branch) and leaves every other ref alone. Push and remote delete never
  * force, and a conflicting merge or rebase is aborted before the error is
  * reported, so a refused operation leaves the repository as it was.
  *
@@ -31,7 +32,7 @@ import {
 export type GitBranchRequest =
   | { action: 'rename'; branch: string; name: string }
   | { action: 'delete'; branch: string; force?: boolean }
-  | { action: 'checkout-remote'; branch: string; local: string }
+  | { action: 'checkout-remote'; branch: string; local: string; fastForward?: boolean }
   | {
     action: 'merge' | 'rebase' | 'delete-remote' | 'merge-remote' | 'pull-remote' | 'push'
     branch: string
@@ -42,7 +43,7 @@ export type GitBranchOpResult =
   | { from: string; branch: string }
   | { branch: string }
   | { branch: string; current: string; result: string }
-  | { branch: string; local: string }
+  | { branch: string; local: string; result?: 'fast-forward' | 'up-to-date'; switched?: boolean }
   | { branch: string; current: string }
   | { branch: string; upstream: string; pushed: boolean }
 
@@ -287,22 +288,90 @@ export async function pullGitRemoteBranch(
   return { branch: target.name, current, result }
 }
 
+/** Existing local branch metadata used when fast-forwarding on remote checkout. */
+interface LocalBranchState {
+  sha: string
+  current: boolean
+  worktreePath: string
+}
+
+/** Read an exact local branch ref, ignoring prefix matches such as `feat/child`. */
+async function inspectLocalBranch(
+  git: GitRunner,
+  root: string,
+  local: string,
+  signal: AbortSignal,
+): Promise<LocalBranchState | null> {
+  const full = `refs/heads/${local}`
+  const listed = await git.run(
+    ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(HEAD)%00%(worktreepath)%00', full],
+    { cwd: root, signal },
+  )
+  if (listed.lossy) throw outputTooLarge()
+  if (listed.exitCode !== 0) {
+    throw new VcsError('internal', 'The local branch could not be read.')
+  }
+  for (const line of listed.stdout.split(/\0\r?\n/u)) {
+    if (line === '') continue
+    const [ref, sha = '', marker = '', worktreePath = ''] = line.split('\0')
+    if (ref === full) {
+      return { sha, current: marker === '*', worktreePath }
+    }
+  }
+  return null
+}
+
+/** Whether the checkout currently has an unfinished merge, rebase, cherry-pick, or revert. */
+async function hasBlockingOperation(git: GitRunner, root: string, signal: AbortSignal): Promise<boolean> {
+  const heads = await Promise.all([
+    commitAt(git, root, 'MERGE_HEAD', signal),
+    commitAt(git, root, 'REBASE_HEAD', signal),
+    commitAt(git, root, 'CHERRY_PICK_HEAD', signal),
+    commitAt(git, root, 'REVERT_HEAD', signal),
+  ])
+  return heads.some(head => head !== null)
+}
+
+/** Classify a failed switch or fast-forward into one stable error. */
+function classifySwitchFailure(stderr: string, detail: string): VcsError {
+  if (/already (?:checked out|used by worktree)/iu.test(stderr)) {
+    return new VcsError('branch-in-use', 'This branch is already checked out in a worktree.', detail)
+  }
+  if (/would be overwritten|local changes|untracked working tree files|unfinished merge|unmerged/iu.test(stderr)) {
+    return new VcsError(
+      'switch-blocked',
+      'Git refused to check out the branch because local changes would be overwritten.',
+      detail,
+    )
+  }
+  if (/already exists/iu.test(stderr)) {
+    return new VcsError('branch-exists', 'A branch with that name already exists.', detail)
+  }
+  if (/not a valid branch name/iu.test(stderr)) {
+    return new VcsError('branch-invalid', 'That name is not a valid branch name.', detail)
+  }
+  return new VcsError('switch-failed', 'The branch could not be checked out.', detail)
+}
+
 /**
- * Check out a remote-tracking branch as a new local branch that tracks it.
+ * Check out a remote-tracking branch as a new local branch that tracks it, or
+ * fast-forward an existing local branch to it when requested.
  * @param git - command runner.
  * @param root - repository root.
  * @param ref - the `remote/branch` short ref.
- * @param local - the new local branch name.
+ * @param local - the local branch name.
+ * @param fastForward - whether to fast-forward an existing local branch instead of failing.
  * @param signal - cancellation.
- * @returns the remote ref and local branch.
+ * @returns the remote ref, local branch, and optional fast-forward outcome.
  */
 export async function checkoutGitRemoteBranch(
   git: GitRunner,
   root: string,
   ref: string,
   local: string,
+  fastForward: boolean,
   signal: AbortSignal,
-): Promise<{ branch: string; local: string }> {
+): Promise<{ branch: string; local: string; result?: 'fast-forward' | 'up-to-date'; switched?: boolean }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
   await validateRefFormat(
     git,
@@ -312,8 +381,77 @@ export async function checkoutGitRemoteBranch(
     'That name is not a valid branch name.',
     signal,
   )
-  if (await refExists(git, root, `refs/heads/${local}`, signal)) {
-    throw new VcsError('branch-exists', 'A branch with that name already exists.')
+  const existing = await inspectLocalBranch(git, root, local, signal)
+  if (existing !== null) {
+    if (!fastForward) {
+      throw new VcsError('branch-exists', 'A branch with that name already exists.')
+    }
+    if (existing.worktreePath !== '' && !existing.current) {
+      throw new VcsError('branch-in-use', 'This branch is already checked out in a worktree.')
+    }
+    const targetSha = await commitAt(git, root, target.full, signal)
+    if (targetSha === null) throw remoteMissing()
+
+    if (existing.sha === targetSha) {
+      if (existing.current) {
+        return { branch: target.name, local, result: 'up-to-date', switched: false }
+      }
+      if (await hasBlockingOperation(git, root, signal)) {
+        throw new VcsError('switch-blocked', 'Git refused to check out the branch because another operation is in progress.')
+      }
+      const switched = await git.run(['switch', '--no-guess', '--quiet', local], { cwd: root, signal })
+      if (switched.exitCode !== 0) {
+        throw classifySwitchFailure(switched.stderr, redactDetail(switched.stderr))
+      }
+      return { branch: target.name, local, result: 'up-to-date', switched: true }
+    }
+
+    const ancestor = await git.run(
+      ['merge-base', '--is-ancestor', existing.sha, targetSha],
+      { cwd: root, signal },
+    )
+    if (ancestor.exitCode === 1) {
+      throw new VcsError(
+        'branch-not-fast-forward',
+        'The local branch cannot be fast-forwarded to that remote branch.',
+      )
+    }
+    if (ancestor.exitCode !== 0) {
+      throw new VcsError(
+        'internal',
+        'The local branch could not be compared with the remote branch.',
+        redactDetail(ancestor.stderr),
+      )
+    }
+    if (await hasBlockingOperation(git, root, signal)) {
+      throw new VcsError('switch-blocked', 'Git refused to check out the branch because another operation is in progress.')
+    }
+    if (existing.current) {
+      const merged = await git.run(['merge', '--ff-only', '--quiet', targetSha], { cwd: root, signal })
+      if (merged.exitCode !== 0) {
+        const detail = redactDetail(merged.stderr)
+        if (/not possible to fast-forward/iu.test(merged.stderr)) {
+          throw new VcsError(
+            'branch-not-fast-forward',
+            'The local branch cannot be fast-forwarded to that remote branch.',
+            detail,
+          )
+        }
+        throw classifySwitchFailure(merged.stderr, detail)
+      }
+      return { branch: target.name, local, result: 'fast-forward', switched: false }
+    }
+
+    // `--no-track` keeps existing `branch.<local>.remote` / `.merge` intact,
+    // and Git checks worktree/dirty conflicts before moving `refs/heads/<local>`.
+    const result = await git.run(
+      ['switch', '--no-guess', '--quiet', '--no-track', '-C', local, targetSha],
+      { cwd: root, signal },
+    )
+    if (result.exitCode !== 0) {
+      throw classifySwitchFailure(result.stderr, redactDetail(result.stderr))
+    }
+    return { branch: target.name, local, result: 'fast-forward', switched: true }
   }
 
   const result = await git.run(
@@ -321,23 +459,9 @@ export async function checkoutGitRemoteBranch(
     { cwd: root, signal },
   )
   if (result.exitCode !== 0) {
-    const detail = redactDetail(result.stderr)
     // Classify from the full stderr: the diagnostic log keeps only its tail,
     // and Git's first line is where it names what blocked the switch.
-    if (/would be overwritten|local changes|untracked working tree files|already checked out/iu.test(result.stderr)) {
-      throw new VcsError(
-        'switch-blocked',
-        'Git refused to check out the branch because local changes would be overwritten.',
-        detail,
-      )
-    }
-    if (/already exists/iu.test(result.stderr)) {
-      throw new VcsError('branch-exists', 'A branch with that name already exists.', detail)
-    }
-    if (/not a valid branch name/iu.test(result.stderr)) {
-      throw new VcsError('branch-invalid', 'That name is not a valid branch name.', detail)
-    }
-    throw new VcsError('switch-failed', 'The branch could not be checked out.', detail)
+    throw classifySwitchFailure(result.stderr, redactDetail(result.stderr))
   }
   return { branch: target.name, local }
 }
@@ -449,7 +573,7 @@ export function runGitBranchOp(
     case 'delete': return deleteGitBranch(git, root, request.branch, request.force === true, signal)
     case 'merge': return mergeGitBranch(git, root, request.branch, signal)
     case 'rebase': return rebaseGitBranch(git, root, request.branch, signal)
-    case 'checkout-remote': return checkoutGitRemoteBranch(git, root, request.branch, request.local, signal)
+    case 'checkout-remote': return checkoutGitRemoteBranch(git, root, request.branch, request.local, request.fastForward === true, signal)
     case 'delete-remote': return deleteGitRemoteBranch(git, root, request.branch, signal)
     case 'merge-remote': return mergeGitRemoteBranch(git, root, request.branch, signal)
     case 'pull-remote': return pullGitRemoteBranch(git, root, request.branch, signal)

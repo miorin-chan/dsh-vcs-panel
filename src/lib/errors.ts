@@ -35,6 +35,7 @@ export const ERROR_STATUS = Object.freeze({
   'switch-failed': 409,
   'branch-invalid': 400,
   'branch-exists': 409,
+  'branch-not-fast-forward': 409,
   'branch-unmerged': 409,
   'branch-in-use': 409,
   'merge-blocked': 409,

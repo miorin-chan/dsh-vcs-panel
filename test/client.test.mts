@@ -731,6 +731,11 @@ test('createApi sends branch actions as a same-origin JSON POST', async () => {
     sessionId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic',
   })
 
+  await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic', fastForward: true })
+  assert.deepEqual(JSON.parse(calls[4].init.body), {
+    sessionId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic', fastForward: true,
+  })
+
   const unmerged = createApi('s', {
     fetchImpl: async () => ({
       ok: false,
@@ -875,6 +880,30 @@ test('branchOpMessage names the ref each branch action moved', () => {
     'branch.checkedOutRemote:{"branch":"origin/topic","local":"topic"}',
   )
   assert.equal(
+    branchOpMessage(t, 'checkout-remote', 'origin/topic', {
+      branch: 'origin/topic', local: 'topic', result: 'fast-forward', switched: true,
+    }),
+    'branch.fastForwardedRemoteCheckout:{"branch":"origin/topic","local":"topic"}',
+  )
+  assert.equal(
+    branchOpMessage(t, 'checkout-remote', 'origin/topic', {
+      branch: 'origin/topic', local: 'topic', result: 'fast-forward', switched: false,
+    }),
+    'branch.fastForwarded:{"current":"topic","branch":"origin/topic"}',
+  )
+  assert.equal(
+    branchOpMessage(t, 'checkout-remote', 'origin/topic', {
+      branch: 'origin/topic', local: 'topic', result: 'up-to-date', switched: true,
+    }),
+    'branch.checkedOutRemoteUpToDate:{"branch":"origin/topic","local":"topic"}',
+  )
+  assert.equal(
+    branchOpMessage(t, 'checkout-remote', 'origin/topic', {
+      branch: 'origin/topic', local: 'topic', result: 'up-to-date', switched: false,
+    }),
+    'branch.checkedOutRemoteUpToDateCurrent:{"branch":"origin/topic","local":"topic"}',
+  )
+  assert.equal(
     branchOpMessage(t, 'delete-remote', 'origin/topic', { branch: 'origin/topic' }),
     'branch.deletedRemote:{"branch":"origin/topic"}',
   )
@@ -900,7 +929,7 @@ test('branchOpMessage names the ref each branch action moved', () => {
 test('errorMessage maps every branch action refusal to localized copy', () => {
   const t = key => key
   for (const code of [
-    'branch-invalid', 'branch-exists', 'branch-unmerged', 'branch-in-use',
+    'branch-invalid', 'branch-exists', 'branch-not-fast-forward', 'branch-unmerged', 'branch-in-use',
     'merge-blocked', 'rebase-blocked', 'branch-failed', 'remote-branch-missing',
   ]) {
     assert.notEqual(errorMessage(t, { code }), 'error.internal', code)

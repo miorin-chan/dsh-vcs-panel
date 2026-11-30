@@ -544,6 +544,7 @@ export interface BranchOpTarget {
   name?: string
   local?: string
   force?: boolean
+  fastForward?: boolean
 }
 
 /** The answer to one branch action, matching the copy format.ts renders. */
@@ -555,6 +556,7 @@ export interface BranchOpAnswer {
   upstream?: string
   pushed?: boolean
   result?: string
+  switched?: boolean
 }
 
 /** The target one tag action acts on. */
@@ -997,6 +999,7 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
         name: target.name,
         local: target.local,
         force: target.force === true ? true : undefined,
+        fastForward: target.fastForward === true ? true : undefined,
       })
     },
 

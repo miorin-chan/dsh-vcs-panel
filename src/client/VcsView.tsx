@@ -2695,6 +2695,9 @@ export function VcsView({
           error={actions.dialogError}
           busy={actions.dialogWriting}
           blocked={actions.repoBusy && !actions.dialogWriting}
+          branches={branches.list}
+          loadBranches={(tileAnchorActions ? baseCapabilities : capabilities)?.branchSwitch === true ? loadBranches : undefined}
+          onClearError={actions.clearDialogError}
           onCancel={actions.cancelDialog}
           onConfirm={actions.confirmDialog}
           t={t}

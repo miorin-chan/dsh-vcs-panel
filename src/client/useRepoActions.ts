@@ -237,6 +237,7 @@ export interface BranchActionOptions {
   name?: string
   local?: string
   force?: boolean
+  fastForward?: boolean
 }
 
 /** The extra fields one tag action takes. */
@@ -878,7 +879,11 @@ export function useRepoActions({
       setDialog(null)
       setDialogError(null)
       clearBranches()
-      if (action === 'checkout-remote' && writeRootRef.current === repo) resetReadingForNewHead()
+      if (
+        action === 'checkout-remote'
+        && writeRootRef.current === repo
+        && !(run.value?.result === 'up-to-date' && run.value?.switched === false)
+      ) resetReadingForNewHead()
     }
     refresh('branch', repo)
     setNotice({ tone: 'info', text: branchOpMessage(t, action, branch, run.value) }, repo)

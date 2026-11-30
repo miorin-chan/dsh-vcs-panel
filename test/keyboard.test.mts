@@ -2465,6 +2465,56 @@ test('tiled direct actions wait for another repository’s status and share the 
   })
 })
 
+test('checkout-remote in BranchDialog offers fast-forward when the local branch already exists', async () => {
+  const remoteNext = tilePointer('origin/next', tileTopic, { kind: 'remote', remote: 'origin', branch: 'next' })
+  const beta = tileRepo(tileBeta, [remoteNext])
+  await withGitPanel([beta], {
+    expanded: [tileBeta],
+    read: query => {
+      if (query.pathname === '/api/vcs.branches') {
+        return { branches: [{ name: 'main', current: true, occupied: false }, { name: 'next', current: false, occupied: false }], truncated: false }
+      }
+      return {}
+    },
+    write: async (route, request, json) => {
+      assert.equal(route, '/api/vcs.branch')
+      assert.deepEqual(request, {
+        sessionId: 'tiled-git',
+        repo: tileBeta,
+        action: 'checkout-remote',
+        branch: 'origin/next',
+        local: 'next',
+        fastForward: true,
+      })
+      return json({ branch: 'origin/next', local: 'next', result: 'fast-forward', switched: true })
+    },
+  }, async ({ harness, bar, chip, action, dialog, submit, writes }) => {
+    harness.mouseClick(chip(tileBeta, 'origin/next'))
+    await harness.settle()
+    harness.mouseClick(action('checkout-remote'))
+    await harness.settle()
+
+    const checkbox = dialog().querySelector('[id="vcs-branch-fast-forward"]')
+    assert.notEqual(checkbox, null)
+    assert.equal(checkbox.props.checked, false)
+    assert.equal(dialog().querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
+
+    checkbox.props.onChange({ currentTarget: { checked: true } })
+    await harness.settle()
+    assert.equal(dialog().querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
+    assert.equal(textOf(dialog().querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
+
+    submit()
+    await harness.settle()
+    assert.equal(dialog(), null)
+    assert.equal(writes.length, 1)
+    assert.equal(
+      textOf(bar().querySelector('.vcs-notice')),
+      'branch.fastForwardedRemoteCheckout:{"branch":"origin/next","local":"next"}',
+    )
+  })
+})
+
 test('direct writes preserve the worktree filter, lock only their repository, and refresh after switching away', async () => {
   const alphaSibling = '/fixture/alpha-tree'
   const alpha = tileRepo(tileAlpha, [tilePointer('unpublished', tileLoose, { unique: 2, ahead: 2 })],
@@ -5134,6 +5184,112 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     }))
     await harness.settle()
     assert.equal(harness.document.activeElement, body.querySelectorAll('.vcs-button')[0], 'unmerged bounce focuses Cancel')
+
+    // BranchDialog checkout-remote handles existing, current, occupied, and reactive branch-exists states.
+    const existingBranches = [
+      { name: 'main', current: true, occupied: false },
+      { name: 'topic', current: false, occupied: false },
+      { name: 'busy-branch', current: false, occupied: true },
+    ]
+    let remoteSubmitted = null
+    let clearedErrors = 0
+    let loadCalls = 0
+    harness.mount(harness.react.createElement(BranchDialog, {
+      key: 'remote-existing-test',
+      request: { kind: 'checkout-remote', branch: 'origin/topic', remote: 'origin', local: 'topic' },
+      error: null,
+      busy: false,
+      branches: existingBranches,
+      loadBranches: () => { loadCalls += 1 },
+      onClearError: () => { clearedErrors += 1 },
+      onCancel: () => {},
+      onConfirm: values => { remoteSubmitted = values },
+      t,
+    }))
+    await harness.settle()
+    assert.equal(loadCalls, 1)
+    assert.match(textOf(body.querySelector('.vcs-dialog-text')), /branch\.checkoutRemoteExistsHint:\{"branch":"origin\/topic","local":"topic"\}/u)
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]').props.checked, false)
+    assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
+
+    body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
+    await harness.settle()
+    assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
+    assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
+    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(remoteSubmitted, { local: 'topic', fastForward: true })
+
+    // Editing to a non-existent name hides fast-forward and resets checkbox state.
+    body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'topic-new' } })
+    await harness.settle()
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.checkoutRemoteAction')
+    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(remoteSubmitted, { local: 'topic-new' })
+
+    // Typing the current branch shows current-branch fast-forward copy and action label.
+    body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'main' } })
+    await harness.settle()
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]').props.checked, false)
+    assert.match(textOf(body.querySelector('.vcs-dialog-check')), /branch\.checkoutRemoteFastForwardCurrent/u)
+    body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
+    await harness.settle()
+    assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardAction')
+    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(remoteSubmitted, { local: 'main', fastForward: true })
+
+    // Typing a branch occupied in another worktree omits the fast-forward checkbox and disables submit.
+    body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'busy-branch' } })
+    await harness.settle()
+    assert.match(textOf(body.querySelector('.vcs-dialog-text')), /branch\.checkoutRemoteOccupiedHint:\{"local":"busy-branch"\}/u)
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
+
+    // Reactive fallback: when branches list missed an existing branch, branch-exists reveals the option and retains it after clearing error.
+    let reactiveSubmitted = null
+    harness.mount(harness.react.createElement(BranchDialog, {
+      key: 'remote-reactive-test',
+      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
+      error: null,
+      busy: false,
+      branches: existingBranches,
+      onClearError: () => { clearedErrors += 1 },
+      onCancel: () => {},
+      onConfirm: values => { reactiveSubmitted = values },
+      t,
+    }))
+    await harness.settle()
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    harness.mount(harness.react.createElement(BranchDialog, {
+      key: 'remote-reactive-test',
+      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
+      error: { code: 'branch-exists', message: 'exists' },
+      busy: false,
+      branches: existingBranches,
+      onClearError: () => { clearedErrors += 1 },
+      onCancel: () => {},
+      onConfirm: values => { reactiveSubmitted = values },
+      t,
+    }))
+    await harness.settle()
+    assert.notEqual(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
+    assert.ok(clearedErrors >= 1)
+    harness.mount(harness.react.createElement(BranchDialog, {
+      key: 'remote-reactive-test',
+      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
+      error: null,
+      busy: false,
+      branches: existingBranches,
+      onClearError: () => { clearedErrors += 1 },
+      onCancel: () => {},
+      onConfirm: values => { reactiveSubmitted = values },
+      t,
+    }))
+    await harness.settle()
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')?.props.checked, true)
+    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    assert.deepEqual(reactiveSubmitted, { local: 'extra', fastForward: true })
 
     // TagDialog also respects blocked while keeping Cancel clickable.
     let tagCancelled = 0
