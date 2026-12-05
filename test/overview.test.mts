@@ -1,9 +1,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { accessSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { execFileSync, spawn as spawnProcess } from 'node:child_process'
-import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { delimiter, join, sep } from 'node:path'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { createHandlers } from '../index.js'
@@ -11,25 +9,16 @@ import {
   countStatusEntries, parseGitVersion, parseRefRecords, parseTrack, UNLISTED_REPOSITORY_MAX, unpublishedCounts, versionAtLeast,
 } from '../lib/overview.js'
 import { parseStashList } from '../lib/stash.js'
+import {
+  applyGitTestEnv,
+  createFakeFs,
+  createFakeSubprocess,
+  git,
+  initRepo,
+  route,
+} from './.helpers/host-harness.mts'
 
-process.env.GIT_CONFIG_GLOBAL = '/dev/null'
-process.env.GIT_CONFIG_NOSYSTEM = '1'
-process.env.GIT_TERMINAL_PROMPT = '0'
-
-/** Run git during fixture setup. */
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, env: process.env, encoding: 'utf8' }).trim()
-}
-
-/** One repository with a fixed identity. */
-function initRepo(path: string, bare = false): void {
-  mkdirSync(path, { recursive: true })
-  git(path, ['init', '-q', ...(bare ? ['--bare'] : []), '-b', 'main'])
-  if (bare) return
-  git(path, ['config', 'user.email', 'test@example.com'])
-  git(path, ['config', 'user.name', 'Test User'])
-  git(path, ['config', 'commit.gpgsign', 'false'])
-}
+applyGitTestEnv()
 
 /** Commit one file change. */
 function commit(path: string, file: string, text: string, message: string): string {
@@ -50,8 +39,8 @@ function buildFixture() {
   mkdirSync(session)
   const upstreamBare = join(scratch, 'upstream.git')
   const originBare = join(scratch, 'origin.git')
-  initRepo(upstreamBare, true)
-  initRepo(originBare, true)
+  initRepo(upstreamBare, { bare: true })
+  initRepo(originBare, { bare: true })
 
   // Upstream history: the trunk moves 3 commits past the fork's own main.
   const seed = join(scratch, 'seed')
@@ -121,111 +110,8 @@ function buildFixture() {
 const fixture = buildFixture()
 after(() => { rmSync(fixture.scratch, { recursive: true, force: true }) })
 
-const target = async (path: string) => {
-  let canonical = path
-  try {
-    canonical = await realpath(path)
-  } catch {
-    // An absent path keeps its spelling.
-  }
-  return { targetKey: canonical, displayPath: canonical }
-}
-
-const fakeFs = {
-  resolve: (path: string) => target(path),
-  processPath: (resolved: { displayPath: string }) => resolved.displayPath,
-  contains: (parent: { targetKey: string }, child: { targetKey: string }) => child.targetKey === parent.targetKey
-    || child.targetKey.startsWith(parent.targetKey.endsWith(sep) ? parent.targetKey : `${parent.targetKey}${sep}`),
-  stat: async (resolved: { targetKey: string }) => {
-    try {
-      const info = await stat(resolved.targetKey)
-      return { version: 'fixture', type: info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other', size: info.size }
-    } catch {
-      return undefined
-    }
-  },
-  lstat: async (path: string) => {
-    try {
-      const info = await lstat(path)
-      return { version: 'fixture', type: info.isFile() ? 'file' : info.isDirectory() ? 'directory' : info.isSymbolicLink() ? 'symlink' : 'other' }
-    } catch {
-      return undefined
-    }
-  },
-  readBytes: async (resolved: { targetKey: string }) => new Uint8Array(await readFile(resolved.targetKey)),
-  listDir: async (resolved: { targetKey: string }) => Promise.all((await readdir(resolved.targetKey, { withFileTypes: true }))
-    .map(async entry => ({
-      name: entry.name,
-      // Like the Host file service, a symlink resolves to its target, which may lie outside.
-      type: entry.isDirectory() || entry.isSymbolicLink() ? 'directory' : 'file',
-      target: await target(join(resolved.targetKey, entry.name)),
-    }))),
-}
-
-/** Find an executable on PATH. */
-function onPath(command: string): string {
-  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
-    try {
-      accessSync(join(directory, command), constants.X_OK)
-      return join(directory, command)
-    } catch {
-      // Keep looking.
-    }
-  }
-  throw new Error(`${command} is not installed`)
-}
-
-interface SpawnSpec {
-  argv: string[]
-  cwd: string
-  env?: Record<string, string>
-  signal?: AbortSignal
-  stdio: { stdin?: unknown, stdout: { maxBytes: number }, stderr: { maxBytes: number } }
-}
-
-/** A subprocess adapter; `rewrite` may replace one command's argv. */
-function fakeSubprocess(rewrite: (argv: string[]) => string[] = argv => argv) {
-  const collector = (max: number) => {
-    const chunks: Buffer[] = []
-    let size = 0
-    let lossy = false
-    return {
-      push(chunk: Buffer) {
-        const take = chunk.subarray(0, Math.max(0, max - size))
-        chunks.push(take)
-        size += take.length
-        if (take.length < chunk.length) lossy = true
-      },
-      readFrom(offset: number) {
-        const buffer = Buffer.concat(chunks)
-        return { text: buffer.subarray(offset).toString('utf8'), nextOffset: buffer.length, lossy }
-      },
-    }
-  }
-  return {
-    resolveExecutable: async (command: string) => onPath(command),
-    spawn(spec: SpawnSpec) {
-      const [command, ...args] = rewrite(spec.argv)
-      const child = spawnProcess(command, args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: ['pipe', 'pipe', 'pipe'] })
-      const stdout = collector(spec.stdio.stdout.maxBytes)
-      const stderr = collector(spec.stdio.stderr.maxBytes)
-      child.stdout.on('data', chunk => stdout.push(chunk))
-      child.stderr.on('data', chunk => stderr.push(chunk))
-      child.stdin.on('error', () => {})
-      child.stdin.end()
-      const terminate = () => { child.kill('SIGTERM') }
-      spec.signal?.addEventListener('abort', terminate, { once: true })
-      const done = new Promise((resolve, reject) => {
-        child.once('error', reject)
-        child.once('close', (exitCode, signal) => { resolve({ exitCode, signal }) })
-      })
-      return {
-        stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, collected: { stdout, stderr },
-        done, terminate, waitForExit: () => done.then(() => true, () => false),
-      }
-    },
-  }
-}
+const fakeFs = createFakeFs({ symlinkAsDir: true })
+const fakeSubprocess = (rewrite?: (argv: string[]) => string[]) => createFakeSubprocess({ rewriteArgv: rewrite })
 
 const sessions = new Map<string, { header: { cwd?: string } }>([
   ['s-overview', { header: { cwd: fixture.session } }],
@@ -246,12 +132,8 @@ const handlers = createHandlers(host() as never)
 type Line = Record<string, any>
 
 /** Call the overview route; decode NDJSON lines or a JSON error. */
-async function overview(params: Record<string, string | string[]>, route = handlers.overview) {
-  const query = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    for (const item of Array.isArray(value) ? value : [value]) query.append(key, item)
-  }
-  const response = await route(new Request(`http://127.0.0.1/api/vcs.overview?${query}`))
+async function overview(params: Record<string, string | string[]>, handler = handlers.overview) {
+  const response = await handler(new Request(`http://127.0.0.1${route('/api/vcs.overview', params)}`))
   const text = await response.text()
   const streamed = response.headers.get('content-type')?.startsWith('application/x-ndjson') === true
   return {

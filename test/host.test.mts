@@ -2,11 +2,9 @@ import test, { after } from 'node:test'
 import type { TestContext } from 'node:test'
 
 import assert from 'node:assert/strict'
-import { execFileSync, spawn as spawnProcess } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   accessSync,
-  constants,
-  createReadStream,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -16,8 +14,8 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { lstat, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
-import { delimiter, dirname, join, basename, resolve as resolvePath, sep } from 'node:path'
+import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
+import { dirname, join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { apply, createHandlers, createTurnTracker, normalizeConfig } from '../index.js'
@@ -25,13 +23,20 @@ import { OVERVIEW_GRAPH_MAX } from '../lib/overview.js'
 import { createFetchSchedule } from '../lib/fetch-schedule.js'
 import { GitBackend } from '../lib/vcs/git.js'
 import { parseGitWorktrees } from '../lib/worktrees.js'
+import {
+  applyGitTestEnv,
+  callJson as call,
+  createFakeFs,
+  createFakeSubprocess,
+  git,
+  gitRaw,
+  initRepo,
+  postJson,
+  route,
+} from './.helpers/host-harness.mts'
 
 // Keep the fixtures independent of the user's global git configuration.
-process.env.GIT_CONFIG_GLOBAL = '/dev/null'
-process.env.GIT_CONFIG_NOSYSTEM = '1'
-process.env.GIT_TERMINAL_PROMPT = '0'
-
-const GIT_ENV = { ...process.env }
+const GIT_ENV = applyGitTestEnv()
 
 /** Whether this host can build and read a Jujutsu fixture. */
 const HAS_JJ = (() => {
@@ -59,39 +64,6 @@ const JJ_ENV = { ...process.env }
  */
 function jj(cwd, args) {
   return execFileSync('jj', args, { cwd, env: JJ_ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-}
-
-/**
- * Run git during fixture setup and for read-only assertions.
- * @param {string} cwd - working directory.
- * @param {string[]} args - git arguments.
- * @returns {string} trimmed stdout.
- */
-function git(cwd, args) {
-  return execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' }).trim()
-}
-
-/**
- * Run git and keep raw bytes (needed for `-z` output).
- * @param {string} cwd - working directory.
- * @param {string[]} args - git arguments.
- * @returns {string} raw stdout.
- */
-function gitRaw(cwd, args) {
-  return execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' })
-}
-
-/**
- * Create one throwaway repository with a fixed identity.
- * @param {string} path - directory to create.
- * @returns {void}
- */
-function initRepo(path) {
-  mkdirSync(path, { recursive: true })
-  git(path, ['init', '-q', '-b', 'main'])
-  git(path, ['config', 'user.email', 'test@example.com'])
-  git(path, ['config', 'user.name', 'Test User'])
-  git(path, ['config', 'commit.gpgsign', 'false'])
 }
 
 /**
@@ -254,218 +226,6 @@ after(() => {
   rmSync(fixture.scratch, { recursive: true, force: true })
 })
 
-/** Canonicalize a path the way the local filesystem backend does. */
-async function canonicalize(path) {
-  const absolute = resolvePath(path)
-  let current = absolute
-  const tail = []
-  for (;;) {
-    try {
-      const base = await realpath(current)
-      return tail.length === 0 ? base : join(base, ...tail)
-    } catch (error) {
-      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
-      const parent = dirname(current)
-      if (parent === current) return absolute
-      tail.unshift(basename(current))
-      current = parent
-    }
-  }
-}
-
-/**
- * A filesystem adapter matching the `ctx.fs` contract the handlers use:
- * resolve/processPath/contains/stat/lstat/readBytes/streamText/listDir.
- * @returns {object} the adapter.
- */
-function createFakeFs() {
-  const target = async path => {
-    const canonical = await canonicalize(path)
-    return { targetKey: canonical, displayPath: canonical }
-  }
-
-  return {
-    resolve: path => target(path),
-    processPath: resolved => resolved.displayPath,
-    contains: (parent, child) =>
-      child.targetKey === parent.targetKey
-      || child.targetKey.startsWith(parent.targetKey.endsWith(sep) ? parent.targetKey : `${parent.targetKey}${sep}`),
-    stat: async resolved => {
-      try {
-        const info = await stat(resolved.targetKey)
-        return {
-          version: 'fixture',
-          type: info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other',
-          size: info.size,
-        }
-      } catch (error) {
-        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined
-        throw error
-      }
-    },
-    lstat: async (path, _options, _signal) => {
-      try {
-        const info = await lstat(path)
-        return {
-          version: 'fixture',
-          type: info.isFile()
-            ? 'file'
-            : info.isDirectory()
-              ? 'directory'
-              : info.isSymbolicLink()
-                ? 'symlink'
-                : 'other',
-          size: info.size,
-        }
-      } catch (error) {
-        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined
-        throw error
-      }
-    },
-    readBytes: async (resolved, _signal, maxBytes) => {
-      const bytes = await readFile(resolved.targetKey)
-      if (bytes.byteLength > maxBytes) {
-        const error = new Error('File too large')
-        error.code = 'FS_TOO_LARGE'
-        throw error
-      }
-      return new Uint8Array(bytes)
-    },
-    async *streamText(resolved, signal) {
-      const decoder = new TextDecoder('utf8', { fatal: true })
-      const stream = createReadStream(resolved.targetKey, { signal })
-      try {
-        for await (const chunk of stream) yield decoder.decode(chunk, { stream: true })
-        yield decoder.decode()
-      } catch (error) {
-        if (error instanceof TypeError) throw Object.assign(error, { code: 'FS_NOT_TEXT' })
-        throw error
-      }
-    },
-    listDir: async resolved => {
-      const dirents = await readdir(resolved.targetKey, { withFileTypes: true })
-      const entries = []
-      for (const dirent of dirents) {
-        entries.push({
-          name: dirent.name,
-          type: dirent.isDirectory() ? 'directory' : 'file',
-          target: await target(join(resolved.targetKey, dirent.name)),
-        })
-      }
-      entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-      return entries
-    },
-  }
-}
-
-/** Find an executable on PATH, as the subprocess provider does. */
-function resolveOnPath(command) {
-  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
-    if (directory === '') continue
-    const candidate = join(directory, command)
-    try {
-      accessSync(candidate, constants.X_OK)
-      return candidate
-    } catch {
-      // Try the next directory.
-    }
-  }
-  throw new Error(`${command} is not on PATH`)
-}
-
-/** A collector that keeps at most `maxBytes` and reports whether it cut. */
-function createCollector(maxBytes) {
-  const chunks = []
-  let size = 0
-  let lossy = false
-  return {
-    push(chunk) {
-      if (size >= maxBytes) {
-        lossy = true
-        return
-      }
-      const room = maxBytes - size
-      const take = chunk.length <= room ? chunk : chunk.subarray(0, room)
-      chunks.push(take)
-      size += take.length
-      if (take.length < chunk.length) lossy = true
-    },
-    readFrom(offset) {
-      const buffer = Buffer.concat(chunks)
-      const start = Math.min(Math.max(offset, 0), buffer.length)
-      return { text: buffer.subarray(start).toString('utf8'), nextOffset: buffer.length, lossy }
-    },
-  }
-}
-
-/**
- * A subprocess adapter matching the `ctx.subprocess` contract: fixed argv,
- * collected streams, a deadline signal, and a terminating grace period.
- * @returns {object} the adapter.
- */
-function createFakeSubprocess() {
-  return {
-    resolveExecutable: async command => resolveOnPath(command),
-    spawn(spec) {
-      const [command, ...args] = spec.argv
-      const child = spawnProcess(command, args, {
-        cwd: spec.cwd,
-        env: { ...process.env, ...spec.env },
-        stdio: ['pipe', 'pipe', 'pipe'],
-      })
-      const stdout = createCollector(spec.stdio.stdout.maxBytes)
-      const stderr = createCollector(spec.stdio.stderr.maxBytes)
-      child.stdout.on('data', chunk => stdout.push(chunk))
-      child.stderr.on('data', chunk => stderr.push(chunk))
-      child.stdin.on('error', () => {})
-      if (typeof spec.stdio.stdin === 'object' && spec.stdio.stdin !== null) {
-        child.stdin.end(spec.stdio.stdin.data)
-      } else {
-        child.stdin.end()
-      }
-
-      let grace
-      const terminate = () => {
-        try {
-          child.kill('SIGTERM')
-        } catch {
-          // Already gone.
-        }
-        grace = setTimeout(() => {
-          try {
-            child.kill('SIGKILL')
-          } catch {
-            // Already gone.
-          }
-        }, spec.graceMs)
-        grace.unref?.()
-      }
-      if (spec.signal !== undefined) {
-        if (spec.signal.aborted) terminate()
-        else spec.signal.addEventListener('abort', terminate, { once: true })
-      }
-
-      const done = new Promise((resolve, reject) => {
-        child.once('error', reject)
-        child.once('close', (exitCode, signal) => {
-          if (grace !== undefined) clearTimeout(grace)
-          resolve({ exitCode, signal })
-        })
-      })
-
-      return {
-        stdin: child.stdin,
-        stdout: child.stdout,
-        stderr: child.stderr,
-        collected: { stdout, stderr },
-        done,
-        terminate,
-        waitForExit: () => done.then(() => true, () => false),
-      }
-    },
-  }
-}
-
 const fakeFs = createFakeFs()
 const fakeSubprocess = createFakeSubprocess()
 
@@ -489,22 +249,6 @@ function createHost(overrides = {}) {
 }
 
 const handlers = createHandlers(createHost())
-
-/** Build one route URL with encoded query parameters. */
-function route(path, params) {
-  const query = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    if (Array.isArray(value)) for (const item of value) query.append(key, item)
-    else query.set(key, value)
-  }
-  return `${path}?${query}`
-}
-
-/** Call one handler and decode its JSON answer. */
-async function call(handler, url) {
-  const response = await handler(new Request(`http://127.0.0.1${url}`))
-  return { status: response.status, body: await response.json(), headers: response.headers }
-}
 
 test('repositories lists the enclosing repository and one-level children only', async () => {
   const { status, body } = await call(
@@ -3598,22 +3342,7 @@ function buildSwitchFixture(name) {
   return { repo, sessionId, handlers: switchHandlers, topicSha }
 }
 
-/**
- * POST one switch request.
- * @param {Function} handler - the switch handler.
- * @param {unknown} body - JSON body, or a raw string.
- * @param {Record<string, string>} [headers] - request headers.
- * @param {string} [method] - HTTP method.
- * @returns {Promise<{ status: number, body: object }>} the decoded answer.
- */
-async function postSwitch(handler, body, headers = { 'content-type': 'application/json' }, method = 'POST') {
-  const response = await handler(new Request('http://127.0.0.1/api/vcs.switch', {
-    method,
-    headers,
-    body: method === 'GET' ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
-  }))
-  return { status: response.status, body: await response.json() }
-}
+const postSwitch = (handler, body, headers, method) => postJson(handler, '/api/vcs.switch', body, headers, method)
 
 test('branches lists local branches with the checked-out one marked', async () => {
   const fixtureSwitch = buildSwitchFixture('branches')
@@ -3890,56 +3619,9 @@ function buildActionFixture(name) {
   }
 }
 
-/**
- * POST one branch action.
- * @param {Function} handler - the branchOp handler.
- * @param {object} body - JSON body.
- * @param {Record<string, string>} [headers] - request headers.
- * @param {string} [method] - HTTP method.
- * @returns {Promise<{ status: number, body: object }>} the decoded answer.
- */
-async function postBranchOp(handler, body, headers = { 'content-type': 'application/json' }, method = 'POST') {
-  const response = await handler(new Request('http://127.0.0.1/api/vcs.branch', {
-    method,
-    headers,
-    body: method === 'GET' ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
-  }))
-  return { status: response.status, body: await response.json() }
-}
-
-/**
- * POST one tag action.
- * @param {Function} handler - the tagOp handler.
- * @param {object} body - JSON body.
- * @param {Record<string, string>} [headers] - request headers.
- * @param {string} [method] - HTTP method.
- * @returns {Promise<{ status: number, body: object }>} the decoded answer.
- */
-async function postTagOp(handler, body, headers = { 'content-type': 'application/json' }, method = 'POST') {
-  const response = await handler(new Request('http://127.0.0.1/api/vcs.tag', {
-    method,
-    headers,
-    body: method === 'GET' ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
-  }))
-  return { status: response.status, body: await response.json() }
-}
-
-/**
- * POST one commit action.
- * @param {Function} handler - the commitOp handler.
- * @param {object} body - JSON body.
- * @param {Record<string, string>} [headers] - request headers.
- * @param {string} [method] - HTTP method.
- * @returns {Promise<{ status: number, body: object }>} the decoded answer.
- */
-async function postCommitOp(handler, body, headers = { 'content-type': 'application/json' }, method = 'POST') {
-  const response = await handler(new Request('http://127.0.0.1/api/vcs.commit-op', {
-    method,
-    headers,
-    body: method === 'GET' ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
-  }))
-  return { status: response.status, body: await response.json() }
-}
+const postBranchOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.branch', body, headers, method)
+const postTagOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.tag', body, headers, method)
+const postCommitOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.commit-op', body, headers, method)
 
 test('branch actions rename a branch and refuse invalid or existing names', async () => {
   const action = buildActionFixture('branch-rename')
@@ -5170,28 +4852,8 @@ function commitLine(repo, file, text) {
   git(repo, ['commit', '-qm', `edit ${file}`])
 }
 
-/**
- * POST one sync request.
- * @param {Function} handler - the sync handler.
- * @param {unknown} body - JSON body, or a raw string.
- * @param {Record<string, string>} [headers] - request headers.
- * @param {string} [method] - HTTP method.
- */
-async function postSync(handler, body, headers = { 'content-type': 'application/json' }, method = 'POST') {
-  const response = await handler(new Request('http://127.0.0.1/api/vcs.sync', {
-    method,
-    headers,
-    body: method === 'GET' ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)),
-  }))
-  return { status: response.status, body: await response.json() }
-}
-
-async function postFetch(handler, body, headers = { 'content-type': 'application/json' }) {
-  const response = await handler(new Request('http://127.0.0.1/api/vcs.fetch', {
-    method: 'POST', headers, body: JSON.stringify(body),
-  }))
-  return { status: response.status, body: await response.json() }
-}
+const postSync = (handler, body, headers, method) => postJson(handler, '/api/vcs.sync', body, headers, method)
+const postFetch = (handler, body, headers) => postJson(handler, '/api/vcs.fetch', body, headers)
 
 test('manual fetch updates only tracking refs, never prunes, and does not throttle explicit sync', async () => {
   const fixture = buildSyncFixture('fetch-only')

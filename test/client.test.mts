@@ -30,17 +30,7 @@ import { ApiError, createApi, queryString } from '../lib/client/api.js'
 import {
   commitBranchRelation, hasSeveralAuthors, indexCommits, messageBody, reachableCommits,
 } from '../lib/client/history/commits.js'
-
-/** A Map-backed Storage stand-in. */
-function fakeStorage() {
-  const map = new Map()
-  return {
-    getItem: key => (map.has(key) ? map.get(key) : null),
-    setItem: (key, value) => { map.set(key, String(value)) },
-    removeItem: key => { map.delete(key) },
-    map,
-  }
-}
+import { fakeStorage } from './.helpers/keyboard-harness.mts'
 
 test('defaultState is fresh each time', () => {
   const first = defaultState()

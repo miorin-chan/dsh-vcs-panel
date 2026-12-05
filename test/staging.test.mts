@@ -1,22 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { createHandlers } from '../index.js'
+import { createFakeFs, createFakeSubprocess, GIT_TEST_ENV } from './.helpers/host-harness.mts'
 
-const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', LC_ALL: 'C' }
-
-function canonical(path) {
-  try {
-    return realpathSync(path)
-  } catch (error) {
-    if ((error.code !== 'ENOENT' && error.code !== 'ENOTDIR') || dirname(path) === path) throw error
-    return join(canonical(dirname(path)), basename(path))
-  }
-}
+const env = { ...process.env, ...GIT_TEST_ENV }
 
 function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-staging-')))
@@ -38,44 +30,12 @@ function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
   let beforeSpawn
   const ctx = {
     sessions: { get: id => id === 'session' ? { header: { cwd: root } } : undefined },
-    fs: {
-      resolve: async path => ({ path: canonical(path) }),
-      processPath: target => target.path,
-      contains: (parent, child) => child.path === parent.path || child.path.startsWith(`${parent.path}${sep}`),
-      listDir: async () => [],
-      lstat: async path => lstatSync(path),
-      stat: async ({ path }) => {
-        const stat = lstatSync(path)
-        return { type: stat.isDirectory() ? 'directory' : stat.isFile() ? 'file' : 'other', size: stat.size }
-      },
-      readBytes: async ({ path }) => readFileSync(path),
-    },
-    subprocess: {
+    fs: createFakeFs(),
+    subprocess: createFakeSubprocess({
+      env,
       resolveExecutable: async command => command,
-      spawn(spec) {
-        let stdout = ''
-        let stderr = ''
-        const done = Promise.resolve(beforeSpawn?.(spec)).then(() => new Promise(resolve => {
-          const [command, ...args] = spec.argv
-          const child = execFile(command, args, {
-            cwd: spec.cwd, env: { ...env, ...spec.env }, signal: spec.signal,
-          }, (error, out, err) => {
-            stdout = out
-            stderr = err
-            resolve({ exitCode: error === null ? 0 : error.code })
-          })
-          child.stdin.on('error', () => {})
-          child.stdin.end(spec.stdio.stdin?.data)
-        }))
-        return {
-          done,
-          collected: {
-            stdout: { readFrom: () => ({ text: stdout }) },
-            stderr: { readFrom: () => ({ text: stderr }) },
-          },
-        }
-      },
-    },
+      beforeSpawn: spec => beforeSpawn?.(spec),
+    }),
   }
   const handlers = createHandlers(ctx)
   const identify = { sessionId: 'session', repo: root, path }

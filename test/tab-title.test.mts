@@ -8,16 +8,8 @@ import {
   buildTabTitleSnapshot, createTabTitleStore, fallbackTabTitleSnapshot, formatTabTitle,
   repoBaseName, sameTabTitleSnapshot,
 } from '../lib/client/tab-title.js'
-
-function fakeStorage() {
-  const map = new Map()
-  return {
-    getItem: key => (map.has(key) ? map.get(key) : null),
-    setItem: (key, value) => { map.set(key, String(value)) },
-    removeItem: key => { map.delete(key) },
-    map,
-  }
-}
+import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../lib/vcs/capabilities.js'
+import { fakeStorage } from './.helpers/keyboard-harness.mts'
 
 function translatorFor(locale) {
   const chain = locale === 'en' || DICTIONARIES[locale] === undefined ? ['en'] : [locale, 'en']
@@ -35,51 +27,8 @@ function translatorFor(locale) {
   }
 }
 
-function gitCapabilities(overrides = {}) {
-  return {
-    id: 'git',
-    name: 'Git',
-    workingCopy: 'row',
-    workingCopyNode: null,
-    staging: true,
-    stageOps: true,
-    untracked: true,
-    changeId: false,
-    aheadBehind: true,
-    snapshots: false,
-    sync: true,
-    branchSwitch: true,
-    branchOps: true,
-    tagOps: true,
-    commitOps: true,
-    stashOps: true,
-    ranges: [],
-    defaultRange: 'all',
-    ...overrides,
-  }
-}
-
-function jjCapabilities(overrides = {}) {
-  return gitCapabilities({
-    id: 'jujutsu',
-    name: 'Jujutsu',
-    workingCopy: 'commit',
-    workingCopyNode: '@',
-    staging: false,
-    stageOps: false,
-    untracked: false,
-    changeId: true,
-    aheadBehind: false,
-    snapshots: true,
-    sync: false,
-    branchSwitch: false,
-    branchOps: false,
-    tagOps: false,
-    commitOps: false,
-    stashOps: false,
-    ...overrides,
-  })
-}
+const gitCapabilities = (overrides = {}) => ({ ...GIT_CAPABILITIES, ranges: [], ...overrides })
+const jjCapabilities = (overrides = {}) => ({ ...JUJUTSU_CAPABILITIES, ranges: [], ...overrides })
 
 function makeStatus(capabilities, overrides = {}) {
   return {

@@ -10,798 +10,22 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { createApi } from '../lib/client/api.js'
 import { buildNodeRows } from '../lib/client/detail/tree.js'
 import { budgetFolds, mergedWorktreeGroups, streamSections } from '../lib/client/detail/detail.js'
 import { storageKey } from '../lib/client/state.js'
 import { GIT_CAPABILITIES, GIT_WORKTREE_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../lib/vcs/capabilities.js'
-
-const require = createRequire(import.meta.url)
-const { build } = require('esbuild')
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-
-/** Convert a `data-foo-bar` attribute name to its `dataset.fooBar` key. */
-function datasetKey(attr) {
-  return attr.slice(5).replace(/-([a-z])/gu, (_, letter) => letter.toUpperCase())
-}
-
-/** Minimal DOM element supporting focus, layout offsets, and attribute queries. */
-class FakeElement {
-  constructor(tagName, ownerDocument) {
-    this.tagName = String(tagName).toUpperCase()
-    this.ownerDocument = ownerDocument
-    this.props = {}
-    this.dataset = {}
-    this.attributes = new Map()
-    this.children = []
-    this.parentElement = null
-    this.offsetParent = null
-    this.offsetTop = 0
-    this.clientWidth = 1000
-    this.clientHeight = 500
-    this.scrollTop = 0
-    this.listeners = new Map()
-    this.classList = {
-      contains: token => {
-        const raw = this.props.className
-        return typeof raw === 'string' && raw.split(/\s+/u).includes(token)
-      },
-    }
-  }
-
-  applyProps(nextProps) {
-    this.props = nextProps
-    this.dataset = {}
-    this.attributes.clear()
-    for (const [key, value] of Object.entries(nextProps)) {
-      if (value === undefined || value === null) continue
-      if (key.startsWith('data-')) {
-        this.dataset[datasetKey(key)] = String(value)
-        this.attributes.set(key, String(value))
-      } else if (key.startsWith('aria-') || key === 'id' || key === 'role' || key === 'title' || key === 'type') {
-        this.attributes.set(key, String(value))
-      }
-    }
-  }
-
-  setChildren(children) {
-    for (const previous of this.children) {
-      if (previous instanceof FakeElement && previous.parentElement === this) {
-        previous.parentElement = null
-      }
-    }
-    this.children = children
-    for (const child of children) {
-      if (child instanceof FakeElement) {
-        child.parentElement = this
-        if (child.offsetParent === null) child.offsetParent = this
-      }
-    }
-  }
-
-  focus() {
-    this.ownerDocument.activeElement = this
-  }
-
-  blur() {
-    if (this.ownerDocument.activeElement === this) {
-      this.ownerDocument.activeElement = this.ownerDocument.body
-    }
-  }
-
-  select() {}
-
-  scrollIntoView() {}
-
-  getAttribute(name) {
-    return this.attributes.get(name) ?? null
-  }
-
-  get isConnected() {
-    let cursor = this
-    while (cursor.parentElement !== null && cursor.parentElement !== undefined) cursor = cursor.parentElement
-    return cursor === this.ownerDocument.body || cursor === this.ownerDocument.documentElement
-  }
-
-  contains(target) {
-    let cursor = target
-    while (cursor !== null && cursor !== undefined) {
-      if (cursor === this) return true
-      cursor = cursor.parentElement
-    }
-    return false
-  }
-
-  addEventListener(type, listener) {
-    if (!this.listeners.has(type)) this.listeners.set(type, new Set())
-    this.listeners.get(type).add(listener)
-  }
-
-  removeEventListener(type, listener) {
-    this.listeners.get(type)?.delete(listener)
-  }
-
-  getBoundingClientRect() {
-    let top = 0
-    let cursor = this
-    while (cursor !== null) {
-      top += cursor.offsetTop - (cursor.parentElement?.scrollTop ?? 0)
-      cursor = cursor.parentElement
-    }
-    return { top, left: 0, width: this.clientWidth, height: 28, bottom: top + 28 }
-  }
-
-  matchesSelector(selector) {
-    if (selector.includes(',')) return selector.split(',').some(part => this.matchesSelector(part.trim()))
-    const compound = /^(\.[\w-]+)(\[.+\])$/u.exec(selector)
-    if (compound !== null) return this.matchesSelector(compound[1]) && this.matchesSelector(compound[2])
-    const exact = /^\[([a-z0-9-]+)="([^"]*)"\]$/iu.exec(selector)
-    if (exact !== null) return this.attributes.get(exact[1]) === exact[2]
-    const present = /^\[([a-z0-9-]+)\]$/iu.exec(selector)
-    if (present !== null) return this.attributes.has(present[1])
-    if (selector.startsWith('.')) return this.classList.contains(selector.slice(1))
-    return false
-  }
-
-  querySelectorAll(selector) {
-    const found = []
-    const visit = node => {
-      for (const child of node.children) {
-        if (!(child instanceof FakeElement)) continue
-        if (child.matchesSelector(selector)) found.push(child)
-        visit(child)
-      }
-    }
-    visit(this)
-    return found
-  }
-
-  querySelector(selector) {
-    return this.querySelectorAll(selector)[0] ?? null
-  }
-}
-
-/** Compare hook dependency arrays with React's `Object.is` semantics. */
-function sameDeps(prev, next) {
-  if (prev === undefined || next === undefined || prev.length !== next.length) return false
-  for (let i = 0; i < prev.length; i += 1) {
-    if (!Object.is(prev[i], next[i])) return false
-  }
-  return true
-}
-
-/** Shallow prop equality used by `React.memo`. */
-function shallowEqual(left, right) {
-  const leftKeys = Object.keys(left)
-  const rightKeys = Object.keys(right)
-  if (leftKeys.length !== rightKeys.length) return false
-  return leftKeys.every(key => Object.is(left[key], right[key]))
-}
-
-/**
- * Create an isolated React + DOM test harness that supports stateful re-renders,
- * layout/passive effects, refs, IntersectionObserver, ResizeObserver, and rAF.
- */
-function createHarness({ width = 1000 } = {}) {
-  const Fragment = Symbol('Fragment')
-  const MEMO = Symbol('memo')
-  let activeInstance = null
-
-  const docListeners = new Map()
-  const winListeners = new Map()
-  let selection = { isCollapsed: true, toString: () => '' }
-
-  const addListener = (map, type, fn) => {
-    if (!map.has(type)) map.set(type, new Set())
-    map.get(type).add(fn)
-  }
-  const removeListener = (map, type, fn) => {
-    map.get(type)?.delete(fn)
-  }
-
-  const document = {
-    visibilityState: 'visible',
-    documentElement: null,
-    body: null,
-    activeElement: null,
-    addEventListener(type, fn) { addListener(docListeners, type, fn) },
-    removeEventListener(type, fn) { removeListener(docListeners, type, fn) },
-  }
-  document.documentElement = new FakeElement('html', document)
-  document.body = new FakeElement('body', document)
-  document.body.parentElement = document.documentElement
-  document.activeElement = document.body
-
-  const win = {
-    innerWidth: width,
-    innerHeight: 800,
-    addEventListener(type, fn) { addListener(winListeners, type, fn) },
-    removeEventListener(type, fn) { removeListener(winListeners, type, fn) },
-    getSelection() { return selection },
-  }
-
-  const frames = []
-  const intersections = []
-  const resizes = []
-
-  class FakeIntersectionObserver {
-    constructor(callback) {
-      this.callback = callback
-      this.observed = new Set()
-      intersections.push(this)
-    }
-    observe(element) { this.observed.add(element) }
-    unobserve(element) { this.observed.delete(element) }
-    disconnect() { this.observed.clear() }
-    trigger(predicate) {
-      const entries = []
-      for (const target of this.observed) {
-        entries.push({ target, isIntersecting: predicate(target) })
-      }
-      if (entries.length > 0) this.callback(entries)
-    }
-  }
-
-  class FakeResizeObserver {
-    constructor(callback) {
-      this.callback = callback
-      this.observed = new Set()
-      resizes.push(this)
-    }
-    observe(element) { this.observed.add(element) }
-    unobserve(element) { this.observed.delete(element) }
-    disconnect() { this.observed.clear() }
-  }
-
-  function createElement(type, rawProps, ...restChildren) {
-    const source = rawProps ?? {}
-    const props = { ...source }
-    const key = props.key ?? null
-    const ref = props.ref ?? null
-    delete props.key
-    delete props.ref
-    if (restChildren.length === 1) props.children = restChildren[0]
-    else if (restChildren.length > 1) props.children = restChildren
-    return { type, key, ref, props }
-  }
-
-  const react = {
-    Fragment,
-    createElement,
-    memo(component) {
-      return { $$typeof: MEMO, type: component }
-    },
-    useState(initial) {
-      const inst = activeInstance
-      const idx = inst.hookIndex++
-      if (idx >= inst.hooks.length) {
-        inst.hooks.push({ value: typeof initial === 'function' ? initial() : initial })
-      }
-      const slot = inst.hooks[idx]
-      const setState = action => {
-        const next = typeof action === 'function' ? action(slot.value) : action
-        if (!Object.is(next, slot.value)) {
-          slot.value = next
-          inst.dirty = true
-          scheduleRender()
-        }
-      }
-      return [slot.value, setState]
-    },
-    useRef(initial) {
-      const inst = activeInstance
-      const idx = inst.hookIndex++
-      if (idx >= inst.hooks.length) inst.hooks.push({ current: initial })
-      return inst.hooks[idx]
-    },
-    useMemo(factory, deps) {
-      const inst = activeInstance
-      const idx = inst.hookIndex++
-      const prev = inst.hooks[idx]
-      if (prev !== undefined && sameDeps(prev.deps, deps)) return prev.value
-      const value = factory()
-      inst.hooks[idx] = { value, deps }
-      return value
-    },
-    useCallback(fn, deps) {
-      return react.useMemo(() => fn, deps)
-    },
-    useImperativeHandle(ref, create, deps) {
-      react.useLayoutEffect(() => {
-        assignRef(ref, create())
-        return () => { assignRef(ref, null) }
-      }, deps === undefined ? undefined : [...deps, ref])
-    },
-    useLayoutEffect(create, deps) {
-      const inst = activeInstance
-      const idx = inst.hookIndex++
-      const prev = inst.hooks[idx]
-      if (prev === undefined || !sameDeps(prev.deps, deps)) {
-        const entry = { create, deps, cleanup: prev?.cleanup }
-        inst.hooks[idx] = entry
-        inst.localLayout.push(entry)
-      }
-    },
-    useEffect(create, deps) {
-      const inst = activeInstance
-      const idx = inst.hookIndex++
-      const prev = inst.hooks[idx]
-      if (prev === undefined || !sameDeps(prev.deps, deps)) {
-        const entry = { create, deps, cleanup: prev?.cleanup }
-        inst.hooks[idx] = entry
-        inst.localPassive.push(entry)
-      }
-    },
-  }
-
-  const jsxRuntime = {
-    Fragment,
-    jsx(type, rawProps, maybeKey) {
-      const props = { ...(rawProps ?? {}) }
-      if (maybeKey !== undefined) props.key = maybeKey
-      return createElement(type, props)
-    },
-    jsxs(type, rawProps, maybeKey) {
-      return jsxRuntime.jsx(type, rawProps, maybeKey)
-    },
-  }
-
-  let rootElement = null
-  let rootInstance = null
-  let pendingLayout = []
-  let pendingPassive = []
-  let rendering = false
-  let dirty = false
-
-  function assignRef(ref, value) {
-    if (ref === null || ref === undefined) return
-    if (typeof ref === 'function') ref(value)
-    else if (typeof ref === 'object') ref.current = value
-  }
-
-  function unmountNode(mounted) {
-    if (mounted === null || mounted === undefined) return
-    if (mounted.kind === 'component') {
-      unmountNode(mounted.child)
-      for (const hook of mounted.hooks) {
-        if (typeof hook?.cleanup === 'function') {
-          const clean = hook.cleanup
-          hook.cleanup = undefined
-          clean()
-        }
-      }
-      return
-    }
-    if (mounted.kind === 'host') {
-      for (const child of mounted.children) unmountNode(child)
-      assignRef(mounted.ref, null)
-      if (document.activeElement === mounted.dom) document.activeElement = document.body
-      return
-    }
-    if (mounted.kind === 'list') {
-      for (const child of mounted.items) unmountNode(child)
-    }
-  }
-
-  function domNodesOf(mounted, out = []) {
-    if (mounted === null || mounted === undefined) return out
-    if (mounted.kind === 'text' || mounted.kind === 'host') out.push(mounted.dom)
-    else if (mounted.kind === 'component') domNodesOf(mounted.child, out)
-    else if (mounted.kind === 'list') {
-      for (const item of mounted.items) domNodesOf(item, out)
-    }
-    return out
-  }
-
-  function hasDirty(mounted) {
-    if (mounted === null || mounted === undefined) return false
-    if (mounted.kind === 'component') return mounted.dirty === true || hasDirty(mounted.child)
-    if (mounted.kind === 'host') return mounted.children.some(hasDirty)
-    if (mounted.kind === 'list') return mounted.items.some(hasDirty)
-    return false
-  }
-
-  function reconcile(prev, vnode) {
-    if (vnode === null || vnode === undefined || typeof vnode === 'boolean') {
-      unmountNode(prev)
-      return null
-    }
-    if (typeof vnode === 'string' || typeof vnode === 'number') {
-      unmountNode(prev)
-      return { kind: 'text', dom: String(vnode) }
-    }
-    if (Array.isArray(vnode)) {
-      return reconcileList(prev?.kind === 'list' ? prev : (unmountNode(prev), null), vnode)
-    }
-    if (vnode.type === Fragment) {
-      const items = Array.isArray(vnode.props.children)
-        ? vnode.props.children
-        : vnode.props.children === undefined ? [] : [vnode.props.children]
-      return reconcileList(prev?.kind === 'list' ? prev : (unmountNode(prev), null), items)
-    }
-    const isMemo = typeof vnode.type === 'object' && vnode.type?.$$typeof === MEMO
-    const fn = isMemo ? vnode.type.type : vnode.type
-    if (typeof fn === 'function') {
-      if (prev?.kind === 'component' && prev.fn === fn && prev.key === vnode.key) {
-        if (isMemo && shallowEqual(prev.props, vnode.props) && !hasDirty(prev)) {
-          return prev
-        }
-        prev.dirty = false
-        prev.props = vnode.props
-        prev.hookIndex = 0
-        prev.localLayout = []
-        prev.localPassive = []
-        const saved = activeInstance
-        activeInstance = prev
-        let rendered
-        try {
-          rendered = fn(vnode.props)
-        } finally {
-          activeInstance = saved
-        }
-        const localLayout = prev.localLayout
-        const localPassive = prev.localPassive
-        prev.child = reconcile(prev.child, rendered)
-        pendingLayout.push(...localLayout)
-        pendingPassive.push(...localPassive)
-        return prev
-      }
-      unmountNode(prev)
-      const inst = {
-        kind: 'component',
-        fn,
-        key: vnode.key,
-        props: vnode.props,
-        hooks: [],
-        hookIndex: 0,
-        child: null,
-        localLayout: [],
-        localPassive: [],
-      }
-      const saved = activeInstance
-      activeInstance = inst
-      let rendered
-      try {
-        rendered = fn(vnode.props)
-      } finally {
-        activeInstance = saved
-      }
-      const localLayout = inst.localLayout
-      const localPassive = inst.localPassive
-      inst.child = reconcile(null, rendered)
-      pendingLayout.push(...localLayout)
-      pendingPassive.push(...localPassive)
-      return inst
-    }
-
-    // Host element.
-    const sameHost = prev?.kind === 'host' && prev.tag === vnode.type && prev.key === vnode.key
-    if (!sameHost) unmountNode(prev)
-    const dom = sameHost ? prev.dom : new FakeElement(vnode.type, document)
-    if (!sameHost) dom.clientWidth = width
-    if (sameHost && prev.ref !== vnode.ref) assignRef(prev.ref, null)
-    dom.applyProps(vnode.props)
-    const rawChildren = vnode.props.children
-    const childList = Array.isArray(rawChildren)
-      ? rawChildren
-      : rawChildren === undefined ? [] : [rawChildren]
-    const prevChildren = sameHost ? prev.children : []
-    const nextChildren = reconcileChildren(prevChildren, childList)
-    dom.setChildren(nextChildren.flatMap(child => domNodesOf(child)))
-    if (!sameHost || prev.ref !== vnode.ref) assignRef(vnode.ref, dom)
-    return { kind: 'host', tag: vnode.type, key: vnode.key, ref: vnode.ref, dom, children: nextChildren }
-  }
-
-  function reconcileChildren(prevList, nextVNodes) {
-    const keyedPrev = new Map()
-    const unkeyedPrev = []
-    for (const item of prevList) {
-      if (item !== null && item !== undefined && item.key !== null && item.key !== undefined) {
-        keyedPrev.set(item.key, item)
-      } else {
-        unkeyedPrev.push(item)
-      }
-    }
-    let unkeyedAt = 0
-    const next = nextVNodes.map(vnode => {
-      const key = vnode !== null && typeof vnode === 'object' && !Array.isArray(vnode) ? vnode.key : null
-      if (key !== null && key !== undefined) {
-        const match = keyedPrev.get(key) ?? null
-        if (match !== null) keyedPrev.delete(key)
-        return reconcile(match, vnode)
-      }
-      const candidate = unkeyedPrev[unkeyedAt++] ?? null
-      return reconcile(candidate, vnode)
-    })
-    for (const leftover of keyedPrev.values()) unmountNode(leftover)
-    for (let i = unkeyedAt; i < unkeyedPrev.length; i += 1) unmountNode(unkeyedPrev[i])
-    return next
-  }
-
-  function reconcileList(prev, items) {
-    const prevItems = prev?.items ?? []
-    return { kind: 'list', key: null, items: reconcileChildren(prevItems, items) }
-  }
-
-  function flushEffects(list) {
-    const batch = list.splice(0, list.length)
-    for (const effect of batch) {
-      if (typeof effect.cleanup === 'function') {
-        const clean = effect.cleanup
-        effect.cleanup = undefined
-        clean()
-      }
-      const cleanup = effect.create()
-      effect.cleanup = typeof cleanup === 'function' ? cleanup : undefined
-    }
-  }
-
-  function renderNow() {
-    if (rootElement === null || rendering) {
-      if (rendering) dirty = true
-      return
-    }
-    rendering = true
-    try {
-      do {
-        dirty = false
-        rootInstance = reconcile(rootInstance, rootElement)
-        const nodes = domNodesOf(rootInstance)
-        document.body.setChildren(nodes)
-        flushEffects(pendingLayout)
-        flushEffects(pendingPassive)
-      } while (dirty || pendingLayout.length > 0 || pendingPassive.length > 0)
-    } finally {
-      rendering = false
-    }
-  }
-
-  function scheduleRender() {
-    if (rendering) {
-      dirty = true
-      return
-    }
-    renderNow()
-  }
-
-  let nextFrameId = 1
-  const frameMap = new Map()
-  const installGlobals = () => {
-    const saved = {
-      document: globalThis.document,
-      window: globalThis.window,
-      hasWindow: 'window' in globalThis,
-      IntersectionObserver: globalThis.IntersectionObserver,
-      ResizeObserver: globalThis.ResizeObserver,
-      requestAnimationFrame: globalThis.requestAnimationFrame,
-      cancelAnimationFrame: globalThis.cancelAnimationFrame,
-    }
-    globalThis.document = document
-    globalThis.window = win
-    globalThis.IntersectionObserver = FakeIntersectionObserver
-    globalThis.ResizeObserver = FakeResizeObserver
-    globalThis.requestAnimationFrame = callback => {
-      const id = nextFrameId++
-      frameMap.set(id, callback)
-      frames.push(id)
-      return id
-    }
-    globalThis.cancelAnimationFrame = id => { frameMap.delete(id) }
-    return () => {
-      globalThis.document = saved.document
-      if (saved.hasWindow) globalThis.window = saved.window
-      else delete globalThis.window
-      globalThis.IntersectionObserver = saved.IntersectionObserver
-      globalThis.ResizeObserver = saved.ResizeObserver
-      globalThis.requestAnimationFrame = saved.requestAnimationFrame
-      globalThis.cancelAnimationFrame = saved.cancelAnimationFrame
-    }
-  }
-
-  return {
-    react,
-    jsxRuntime,
-    document,
-    window: win,
-    intersections,
-    resizes,
-    installGlobals,
-    setSelection(text) {
-      selection = text
-        ? { isCollapsed: false, toString: () => text }
-        : { isCollapsed: true, toString: () => '' }
-    },
-    dispatchWindow(type, event = {}) {
-      for (const fn of [...(winListeners.get(type) ?? [])]) fn(event)
-      renderNow()
-    },
-    dispatchDocument(type, event = {}) {
-      for (const fn of [...(docListeners.get(type) ?? [])]) fn(event)
-      renderNow()
-    },
-    mount(vnode) {
-      rootElement = vnode
-      renderNow()
-    },
-    unmount() {
-      unmountNode(rootInstance)
-      rootInstance = null
-      rootElement = null
-    },
-    flushFrames() {
-      while (frames.length > 0) {
-        const batch = frames.splice(0, frames.length)
-        for (const id of batch) {
-          const callback = frameMap.get(id)
-          frameMap.delete(id)
-          callback?.(0)
-        }
-        renderNow()
-      }
-    },
-    async settle() {
-      for (let i = 0; i < 6; i += 1) {
-        await new Promise(resolve => { setTimeout(resolve, 0) })
-        renderNow()
-        this.flushFrames()
-      }
-    },
-    keyDown(target, key, extra = {}) {
-      let prevented = false
-      let stopped = false
-      const event = {
-        key,
-        target,
-        currentTarget: target,
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        isComposing: false,
-        get defaultPrevented() { return prevented },
-        preventDefault() { prevented = true },
-        stopPropagation() { stopped = true },
-        ...extra,
-      }
-      let cursor = target
-      while (cursor !== null && cursor !== undefined && !stopped) {
-        if (typeof cursor.props?.onKeyDown === 'function') {
-          event.currentTarget = cursor
-          cursor.props.onKeyDown(event)
-        }
-        cursor = cursor.parentElement
-      }
-      renderNow()
-      return { prevented, stopped }
-    },
-    mouseClick(target, extra = {}) {
-      for (const fn of [...(docListeners.get('pointerdown') ?? [])]) {
-        fn({ target, button: 0, clientX: 20, clientY: 20 })
-      }
-      let downPrevented = false
-      let downStopped = false
-      const downEvent = {
-        button: 0,
-        target,
-        currentTarget: target,
-        clientX: 20,
-        clientY: 20,
-        get defaultPrevented() { return downPrevented },
-        preventDefault() { downPrevented = true },
-        stopPropagation() { downStopped = true },
-      }
-      let cursor = target
-      while (cursor !== null && cursor !== undefined && !downStopped) {
-        if (typeof cursor.props?.onMouseDown === 'function') {
-          downEvent.currentTarget = cursor
-          cursor.props.onMouseDown(downEvent)
-        }
-        cursor = cursor.parentElement
-      }
-      if (!downPrevented) {
-        let focusable = target
-        while (focusable !== null && focusable !== undefined) {
-          if (focusable.tagName === 'BUTTON' || focusable.tagName === 'SELECT' || focusable.tagName === 'INPUT') {
-            document.activeElement = focusable
-            break
-          }
-          focusable = focusable.parentElement
-        }
-      }
-      let prevented = false
-      let stopped = false
-      const clickEvent = {
-        detail: 1,
-        clientX: 20,
-        clientY: 20,
-        target,
-        currentTarget: target,
-        get defaultPrevented() { return prevented },
-        preventDefault() { prevented = true },
-        stopPropagation() { stopped = true },
-        ...extra,
-      }
-      cursor = target
-      while (cursor !== null && cursor !== undefined && !stopped) {
-        if (typeof cursor.props?.onClick === 'function') {
-          clickEvent.currentTarget = cursor
-          cursor.props.onClick(clickEvent)
-        }
-        cursor = cursor.parentElement
-      }
-      renderNow()
-      return { downPrevented, prevented, stopped }
-    },
-    keyClick(target, key = 'Enter') {
-      const result = this.keyDown(target, key)
-      if (!result.prevented) {
-        let stopped = false
-        let prevented = false
-        const clickEvent = {
-          detail: 0,
-          target,
-          currentTarget: target,
-          get defaultPrevented() { return prevented },
-          preventDefault() { prevented = true },
-          stopPropagation() { stopped = true },
-        }
-        let cursor = target
-        while (cursor !== null && cursor !== undefined && !stopped) {
-          if (typeof cursor.props?.onClick === 'function') {
-            clickEvent.currentTarget = cursor
-            cursor.props.onClick(clickEvent)
-          }
-          cursor = cursor.parentElement
-        }
-        renderNow()
-      }
-      return result
-    },
-  }
-}
-
-/** Bundle a client module in memory and evaluate it against a harness's React. */
-const compiledCache = new Map()
-async function loadClientModule(entryRelPath, harness) {
-  let code = compiledCache.get(entryRelPath)
-  if (code === undefined) {
-    const built = await build({
-      entryPoints: [resolve(ROOT, entryRelPath)],
-      bundle: true,
-      write: false,
-      format: 'cjs',
-      platform: 'browser',
-      target: 'es2020',
-      jsx: 'automatic',
-      external: ['react', 'react/jsx-runtime'],
-      loader: { '.css': 'text' },
-    })
-    code = built.outputFiles[0].text
-    compiledCache.set(entryRelPath, code)
-  }
-  const mod = { exports: {} }
-  new Function('require', 'module', 'exports', code)(
-    specifier => {
-      if (specifier === 'react') return harness.react
-      if (specifier === 'react/jsx-runtime') return harness.jsxRuntime
-      throw new Error(`unexpected require(${specifier})`)
-    },
-    mod,
-    mod.exports,
-  )
-  return mod.exports
-}
-
-const t = (key, vars) => (vars === undefined ? key : `${key}:${JSON.stringify(vars)}`)
+import {
+  FakeElement,
+  loadClientModule,
+  t,
+  textOf,
+  withHarness,
+} from './.helpers/keyboard-harness.mts'
 
 test('keyboard navigation past in-flight diffs that abort mid-body never crashes or poisons the cache', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const entries = [
       { path: 'a.js', status: 'M', added: 4, deleted: 1 },
@@ -897,16 +121,11 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
     assert.equal([...cache.values()].some(({ diff }) => diff?.path === 'a.js'), true)
     const treeEl = harness.document.body.querySelector('.vcs-tree')
     assert.equal(treeEl.querySelectorAll('[data-diff-hunk-header]').length, 2)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('background Diff preserves an active gutter selection and sends its original fingerprint when staging', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [{ id: 'unstaged', header: true, entries: [{ path: 'notes.txt', status: 'M', added: 2 }] }]
     const rows = buildNodeRows(groups)
@@ -975,16 +194,11 @@ test('background Diff preserves an active gutter selection and sends its origina
     assert.equal(tree.querySelector('[data-diff-line]'), null)
     assert.ok(tree.querySelector('[data-clean]'))
     assert.equal(changes.at(-1), false)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('background Diff keeps native text selected and manual refresh discards the buffered comparison', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const rows = buildNodeRows([{ id: 'unstaged', entries: [{ path: 'notes.txt', status: 'M', added: 1 }] }])
     const cache = new Map()
@@ -1041,16 +255,11 @@ test('background Diff keeps native text selected and manual refresh discards the
     await harness.settle()
     assert.equal(requests, 3)
     assert.equal(textOf(row()).includes('manual'), true)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree measures static row containers rather than sticky-displaced headers', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [{
       id: 'unstaged',
@@ -1140,16 +349,11 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
     treeEl.scrollTop = 300
     harness.keyDown(harness.document.activeElement, '[')
     assert.equal(treeEl.scrollTop, 28)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('added and untracked rows carry distinct letters and labels', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [
       {
@@ -1230,16 +434,11 @@ test('added and untracked rows carry distinct letters and labels', async () => {
     assert.equal(textOf(dirStatus), 'U')
     assert.equal(dirStatus.classList.contains('vcs-status-untracked'), true)
     assert.equal(dirHead.querySelector('.vcs-sr-only')?.props?.children, 'status.untracked')
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree moves through rows and hunk headers as one vertical list', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [{
       id: 'unstaged',
@@ -1355,16 +554,11 @@ test('ChangeTree moves through rows and hunk headers as one vertical list', asyn
     harness.keyDown(harness.document.activeElement, 'j')
     assert.equal(harness.document.activeElement, headers[1])
     assert.equal(treeEl.scrollTop, 244)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree focuses a closed next file at the end of a diff', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [{
       id: 'unstaged',
@@ -1433,16 +627,11 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
     assert.equal(treeEl.scrollTop, 572)
     assert.equal(treeEl.querySelectorAll('.vcs-tree-file-head')[1].attributes.get('aria-expanded'), 'false')
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree moves from a closed file row into the previous open diff', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [{
       id: 'unstaged',
@@ -1523,16 +712,11 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
     harness.keyDown(harness.document.activeElement, 'k')
     assert.equal(harness.document.activeElement, headers[1])
     assert.equal(treeEl.scrollTop, 244)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree closes an open file on left before leaving the tree', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [{
       id: 'unstaged',
@@ -1610,17 +794,12 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
     harness.keyDown(harness.document.activeElement, 'Escape')
     assert.equal(leaves, 2)
     assert.deepEqual(toggles, [['unstaged|a.js', false], ['unstaged|a.js', true]])
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('VcsView lands keyboard focus on the timeline and completes deferred detail entry when commit files finish loading', async () => {
   for (const width of [1000, 620]) {
-    const harness = createHarness({ width })
-    const restore = harness.installGlobals()
-    try {
+    await withHarness({ width }, async harness => {
       const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
       const sha1 = 'a'.repeat(40)
       const sha2 = 'b'.repeat(40)
@@ -1757,17 +936,12 @@ test('VcsView lands keyboard focus on the timeline and completes deferred detail
       } finally {
         globalThis.fetch = savedFetch
       }
-    } finally {
-      harness.unmount()
-      restore()
-    }
+    })
   }
 })
 
 test('rapid keyboard commit switching while commit and diff bodies abort never triggers ViewErrorBoundary', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     const sha1 = '1'.repeat(40)
     const sha2 = '2'.repeat(40)
@@ -1920,15 +1094,11 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
     } finally {
       globalThis.fetch = savedFetch
     }
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('VcsView keeps one icon turning from a sync click until its refresh returns, with both buttons focusable', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
+  await withHarness(async harness => {
   // Record the rotations `Turning` plays; the fake DOM has no compositor.
   const played = []
   FakeElement.prototype.animate = function animate(keyframes, options) {
@@ -2049,9 +1219,8 @@ test('VcsView keeps one icon turning from a sync click until its refresh returns
     }
   } finally {
     delete FakeElement.prototype.animate
-    harness.unmount()
-    restore()
   }
+  })
 })
 
 test('VcsView layout toggle shows the timeline beside the changes or one column at a time', async () => {
@@ -2114,150 +1283,121 @@ test('VcsView layout toggle shows the timeline beside the changes or one column 
   })
   try {
     // A wide panel: two columns by default; the toggle puts the timeline away.
-    {
-      const harness = createHarness({ width: 1000 })
-      const restore = harness.installGlobals()
-      try {
-        const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
-        harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns', t, locale: 'en-US' }))
-        await harness.settle()
-        const body = harness.document.body
+    await withHarness({ width: 1000 }, async harness => {
+      const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
+      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns', t, locale: 'en-US' }))
+      await harness.settle()
+      const body = harness.document.body
 
-        let view = columns(body)
-        assert.notEqual(view.toggle, null, 'the header carries the layout toggle')
-        assert.equal(view.toggle.attributes.get('aria-label'), 'top.twoColumns')
-        assert.equal(view.toggle.attributes.get('aria-pressed'), 'true')
-        assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsOff', 'the tooltip names what a click does')
-        assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 3, 'the wide icon shows both panes')
-        assert.equal(view.root.attributes.get('data-single-column'), undefined)
-        assert.notEqual(view.timeline, null)
-        assert.notEqual(view.detail, null)
-        assert.notEqual(view.resizer, null)
-        assert.equal(view.back, null, 'two columns need no way back')
+      let view = columns(body)
+      assert.notEqual(view.toggle, null, 'the header carries the layout toggle')
+      assert.equal(view.toggle.attributes.get('aria-label'), 'top.twoColumns')
+      assert.equal(view.toggle.attributes.get('aria-pressed'), 'true')
+      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsOff', 'the tooltip names what a click does')
+      assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 3, 'the wide icon shows both panes')
+      assert.equal(view.root.attributes.get('data-single-column'), undefined)
+      assert.notEqual(view.timeline, null)
+      assert.notEqual(view.detail, null)
+      assert.notEqual(view.resizer, null)
+      assert.equal(view.back, null, 'two columns need no way back')
 
-        // One column at a time: the selected node's changes stay in front.
-        view.toggle.props.onClick()
-        await harness.settle()
-        view = columns(body)
-        assert.equal(view.toggle.attributes.get('aria-pressed'), 'false')
-        assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsOn')
-        assert.equal(view.root.attributes.get('data-single-column'), 'true')
-        assert.equal(view.root.attributes.get('data-narrow'), undefined, 'a wide header keeps its single row')
-        assert.equal(view.timeline, null)
-        assert.notEqual(view.detail, null, 'the changes take the full width')
-        assert.equal(view.resizer, null)
-        assert.notEqual(view.back, null)
-        assert.equal(JSON.parse(stored.get('vcs:session-columns')).twoColumns, false, 'the choice is kept for the Session')
+      // One column at a time: the selected node's changes stay in front.
+      view.toggle.props.onClick()
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.toggle.attributes.get('aria-pressed'), 'false')
+      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsOn')
+      assert.equal(view.root.attributes.get('data-single-column'), 'true')
+      assert.equal(view.root.attributes.get('data-narrow'), undefined, 'a wide header keeps its single row')
+      assert.equal(view.timeline, null)
+      assert.notEqual(view.detail, null, 'the changes take the full width')
+      assert.equal(view.resizer, null)
+      assert.notEqual(view.back, null)
+      assert.equal(JSON.parse(stored.get('vcs:session-columns')).twoColumns, false, 'the choice is kept for the Session')
 
-        // Back opens the timeline at full width; opening a node returns to its changes.
-        view.back.props.onClick()
-        await harness.settle()
-        view = columns(body)
-        assert.notEqual(view.timeline, null)
-        assert.equal(view.timeline.props.style, undefined, 'the single timeline is not held to the column width')
-        assert.equal(view.detail, null)
-        const row = body.querySelector('[data-timeline-index="0"]')
-        assert.notEqual(row, null)
-        harness.keyDown(row, 'ArrowRight')
-        await harness.settle()
-        view = columns(body)
-        assert.equal(view.timeline, null)
-        assert.notEqual(view.detail, null)
-        harness.keyDown(view.detail, 'Escape')
-        await harness.settle()
-        view = columns(body)
-        assert.notEqual(view.timeline, null, 'Escape returns to the timeline')
-        assert.equal(view.detail, null)
+      // Back opens the timeline at full width; opening a node returns to its changes.
+      view.back.props.onClick()
+      await harness.settle()
+      view = columns(body)
+      assert.notEqual(view.timeline, null)
+      assert.equal(view.timeline.props.style, undefined, 'the single timeline is not held to the column width')
+      assert.equal(view.detail, null)
+      const row = body.querySelector('[data-timeline-index="0"]')
+      assert.notEqual(row, null)
+      harness.keyDown(row, 'ArrowRight')
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.timeline, null)
+      assert.notEqual(view.detail, null)
+      harness.keyDown(view.detail, 'Escape')
+      await harness.settle()
+      view = columns(body)
+      assert.notEqual(view.timeline, null, 'Escape returns to the timeline')
+      assert.equal(view.detail, null)
 
-        // Beside again: both columns and the divider come back.
-        view.toggle.props.onClick()
-        await harness.settle()
-        view = columns(body)
-        assert.equal(view.toggle.attributes.get('aria-pressed'), 'true')
-        assert.notEqual(view.timeline, null)
-        assert.notEqual(view.detail, null)
-        assert.notEqual(view.resizer, null)
-        assert.equal(view.back, null)
-        assert.equal(JSON.parse(stored.get('vcs:session-columns')).twoColumns, true)
+      // Beside again: both columns and the divider come back.
+      view.toggle.props.onClick()
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.toggle.attributes.get('aria-pressed'), 'true')
+      assert.notEqual(view.timeline, null)
+      assert.notEqual(view.detail, null)
+      assert.notEqual(view.resizer, null)
+      assert.equal(view.back, null)
+      assert.equal(JSON.parse(stored.get('vcs:session-columns')).twoColumns, true)
 
-        // A Session that put the timeline away opens one column at a time.
-        view.toggle.props.onClick()
-        await harness.settle()
-      } finally {
-        harness.unmount()
-        restore()
-      }
-    }
-    {
-      const harness = createHarness({ width: 1000 })
-      const restore = harness.installGlobals()
-      try {
-        const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
-        harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns', t, locale: 'en-US' }))
-        await harness.settle()
-        const view = columns(harness.document.body)
-        assert.equal(view.toggle.attributes.get('aria-pressed'), 'false', 'the restored panel keeps one column')
-        assert.notEqual(view.timeline, null, 'a restored single column starts on the timeline')
-        assert.equal(view.detail, null)
-      } finally {
-        harness.unmount()
-        restore()
-      }
-    }
+      // A Session that put the timeline away opens one column at a time.
+      view.toggle.props.onClick()
+      await harness.settle()
+    })
+    await withHarness({ width: 1000 }, async harness => {
+      const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
+      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns', t, locale: 'en-US' }))
+      await harness.settle()
+      const view = columns(harness.document.body)
+      assert.equal(view.toggle.attributes.get('aria-pressed'), 'false', 'the restored panel keeps one column')
+      assert.notEqual(view.timeline, null, 'a restored single column starts on the timeline')
+      assert.equal(view.detail, null)
+    })
     // A narrow panel is one column whatever the preference; the toggle says so.
-    {
-      const harness = createHarness({ width: 620 })
-      const restore = harness.installGlobals()
-      try {
-        const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
-        harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns-narrow', t, locale: 'en-US' }))
-        await harness.settle()
-        const body = harness.document.body
-        let view = columns(body)
-        assert.equal(view.root.attributes.get('data-narrow'), 'true')
-        assert.equal(view.root.attributes.get('data-single-column'), 'true')
-        assert.equal(view.toggle.attributes.get('aria-pressed'), 'true', 'the toggle keeps showing the preference')
-        assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsNarrowOff top.twoColumnsNarrow')
-        const narrowIcon = view.toggle.querySelector('.vcs-icon')
-        assert.equal(narrowIcon.children.length, 2, 'the narrow icon leaves the timeline pane unfilled despite the preference')
-        assert.notEqual(view.timeline, null)
-        assert.equal(view.detail, null)
+    await withHarness({ width: 620 }, async harness => {
+      const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
+      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns-narrow', t, locale: 'en-US' }))
+      await harness.settle()
+      const body = harness.document.body
+      let view = columns(body)
+      assert.equal(view.root.attributes.get('data-narrow'), 'true')
+      assert.equal(view.root.attributes.get('data-single-column'), 'true')
+      assert.equal(view.toggle.attributes.get('aria-pressed'), 'true', 'the toggle keeps showing the preference')
+      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsNarrowOff top.twoColumnsNarrow')
+      const narrowIcon = view.toggle.querySelector('.vcs-icon')
+      assert.equal(narrowIcon.children.length, 2, 'the narrow icon leaves the timeline pane unfilled despite the preference')
+      assert.notEqual(view.timeline, null)
+      assert.equal(view.detail, null)
 
-        view.toggle.props.onClick()
-        await harness.settle()
-        view = columns(body)
-        assert.equal(view.toggle.attributes.get('aria-pressed'), 'false')
-        assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsNarrowOn top.twoColumnsNarrow')
-        assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 2)
-        assert.notEqual(view.timeline, null, 'a narrow panel stays on the column it showed')
-        assert.equal(view.detail, null)
-        view.toggle.props.onClick()
-        await harness.settle()
-        view.root.clientWidth = 1000
-        for (const observer of harness.resizes) observer.callback()
-        await harness.settle()
-        view = columns(body)
-        assert.equal(view.root.attributes.get('data-single-column'), undefined)
-        assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 3, 'the icon follows the wider layout')
-      } finally {
-        harness.unmount()
-        restore()
-      }
-    }
+      view.toggle.props.onClick()
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.toggle.attributes.get('aria-pressed'), 'false')
+      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsNarrowOn top.twoColumnsNarrow')
+      assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 2)
+      assert.notEqual(view.timeline, null, 'a narrow panel stays on the column it showed')
+      assert.equal(view.detail, null)
+      view.toggle.props.onClick()
+      await harness.settle()
+      view.root.clientWidth = 1000
+      for (const observer of harness.resizes) observer.callback()
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.root.attributes.get('data-single-column'), undefined)
+      assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 3, 'the icon follows the wider layout')
+    })
   } finally {
     globalThis.fetch = savedFetch
     if (savedStorage === undefined) delete globalThis.sessionStorage
     else Object.defineProperty(globalThis, 'sessionStorage', savedStorage)
   }
 })
-
-/** Extract concatenated visible text beneath one FakeElement subtree. */
-function textOf(node) {
-  if (node === null || node === undefined || typeof node === 'boolean') return ''
-  if (typeof node === 'string' || typeof node === 'number') return String(node)
-  if (Array.isArray(node)) return node.map(textOf).join('')
-  return (node.children ?? []).map(textOf).join('')
-}
 
 const tileAlpha = '/fixture/alpha'
 const tileBeta = '/fixture/beta'
@@ -2302,10 +1442,7 @@ async function withGitPanel(repositories, {
   read = () => ({}), stashes = new Map(),
   write = () => assert.fail('unexpected write'),
 }, run) {
-  const harness = createHarness({ width })
-  const restore = harness.installGlobals()
-  const savedFetch = globalThis.fetch
-  const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  return withHarness({ width }, async harness => {
   const sessionId = 'tiled-git'
   const store = new Map([[storageKey(sessionId), JSON.stringify({
     repo: repositories[0].path, tiled: true, tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
@@ -2375,7 +1512,6 @@ async function withGitPanel(repositories, {
         return json(await read(query))
     }
   }
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     const mountPanel = (props = {}) => harness.mount(harness.react.createElement(VcsView, { sessionId, t, locale: 'en-US', ...props }))
     mountPanel()
@@ -2398,13 +1534,7 @@ async function withGitPanel(repositories, {
       current: () => body.querySelector('.vcs-tile-column[data-current]')?.dataset.repository,
       persisted: () => JSON.parse(store.get(storageKey(sessionId))),
     })
-  } finally {
-    harness.unmount()
-    restore()
-    globalThis.fetch = savedFetch
-    if (savedStorage === undefined) delete globalThis.sessionStorage
-    else Object.defineProperty(globalThis, 'sessionStorage', savedStorage)
-  }
+  })
 }
 
 test('tiled direct actions wait for another repository’s status and share the existing dialogs', async () => {
@@ -2880,9 +2010,7 @@ test('the active timeline follows discovery when the current repository disappea
 })
 
 test('the overview switches to pending and failed repositories and follows the focused row as it moves', async () => {
-  const harness = createHarness({ width: 1200 })
-  const restore = harness.installGlobals()
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 1200 }, async harness => {
   const failedPath = '/fixture/plugins/failed'
   const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   const beta = tileRepo(tileBeta, [])
@@ -2989,10 +2117,8 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.match(textOf(q('.vcs-timeline-note')), /history\.error.*error\.notARepo/u)
   } finally {
     finish()
-    harness.unmount()
-    restore()
-    globalThis.fetch = savedFetch
   }
+  })
 })
 
 test('restoring an open overview expands the current quiet group and sets its cursor without taking focus', async () => {
@@ -3040,42 +2166,10 @@ test('a drawer closes when selecting either another repository or the current re
   })
 })
 
-/** Install a minimal fake `window` object with dispatchable resize/scroll listeners. */
-function installFakeWindow(innerWidth = 1000, innerHeight = 800) {
-  const saved = globalThis.window
-  const listeners = new Map()
-  const fakeWindow = {
-    innerWidth,
-    innerHeight,
-    addEventListener(type, fn, capture = false) {
-      const key = `${type}:${Boolean(capture)}`
-      if (!listeners.has(key)) listeners.set(key, new Set())
-      listeners.get(key).add(fn)
-    },
-    removeEventListener(type, fn, capture = false) {
-      listeners.get(`${type}:${Boolean(capture)}`)?.delete(fn)
-    },
-    dispatch(type, event = {}, capture = false) {
-      for (const fn of [...(listeners.get(`${type}:${Boolean(capture)}`) ?? [])]) fn(event)
-    },
-  }
-  globalThis.window = fakeWindow
-  return {
-    window: fakeWindow,
-    restore() {
-      if (saved === undefined) delete globalThis.window
-      else globalThis.window = saved
-    },
-  }
-}
-
 test('floating menus survive internal scroll, close on outside scroll/blur, and disable push without upstream', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  const fakeWin = installFakeWindow()
+  await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const sha = 'd'.repeat(40)
   const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const savedFetch = globalThis.fetch
   globalThis.fetch = async url => {
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
@@ -3115,7 +2209,6 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
   }
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-menu', t, locale: 'en-US' }))
     await harness.settle()
@@ -3130,10 +2223,10 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
     assert.notEqual(branchMenu, null)
     const branchItem = branchMenu.querySelector('[data-branch-item]')
     assert.notEqual(branchItem, null)
-    fakeWin.window.dispatch('scroll', { target: branchItem }, true)
+    harness.fakeWindow.dispatch('scroll', { target: branchItem }, true)
     await harness.settle()
     assert.notEqual(body.querySelector('.vcs-branch-menu'), null, 'internal scroll keeps branch menu open')
-    fakeWin.window.dispatch('scroll', { target: body }, true)
+    harness.fakeWindow.dispatch('scroll', { target: body }, true)
     await harness.settle()
     assert.equal(body.querySelector('.vcs-branch-menu'), null, 'outside scroll closes branch menu')
 
@@ -3149,25 +2242,18 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
     assert.equal(pushItem.attributes.get('aria-disabled'), 'true')
     assert.equal(pushItem.attributes.get('title'), 'top.syncNoUpstream')
 
-    fakeWin.window.dispatch('scroll', { target: opsItems[0] }, true)
+    harness.fakeWindow.dispatch('scroll', { target: opsItems[0] }, true)
     await harness.settle()
     assert.notEqual(body.querySelector('.vcs-ref-ops'), null, 'internal scroll keeps ref ops menu open')
 
     opsMenu.props.onBlur({ currentTarget: opsMenu, relatedTarget: null })
     await harness.settle()
     assert.equal(body.querySelector('.vcs-ref-ops'), null, 'blur outside ref ops closes the menu')
-  } finally {
-    globalThis.fetch = savedFetch
-    fakeWin.restore()
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref badges and restores focus', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  const fakeWin = installFakeWindow()
+  await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const sha = 'e'.repeat(40)
   const fourRefs = [
     { name: 'main', kind: 'branch', current: true },
@@ -3176,7 +2262,6 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     { name: 'v2.0', kind: 'tag' },
   ]
   const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const savedFetch = globalThis.fetch
   globalThis.fetch = async url => {
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
@@ -3213,7 +2298,6 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
   }
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-refs', t, locale: 'en-US' }))
     await harness.settle()
@@ -3248,18 +2332,11 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     await harness.settle()
     assert.equal(body.querySelector('.vcs-ref-ops'), null)
     assert.equal(harness.document.activeElement, badges[3])
-  } finally {
-    globalThis.fetch = savedFetch
-    fakeWin.restore()
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('TopBar splits the repository button with a tile half that only the stacked layout shows', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { TopBar } = await loadClientModule('src/client/TopBar.tsx', harness)
     let tiled = false
     let overviews = 0
@@ -3298,16 +2375,11 @@ test('TopBar splits the repository button with a tile half that only the stacked
     render(false)
     assert.equal(repositoryGroup().props.className, 'vcs-picker-wrap', 'without a tile action there is no tile half')
     assert.deepEqual(halves(), ['top.noRepository'])
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('TopBar repository button shows a relative path and toggles the overview without a menu', async () => {
-  const harness = createHarness({ width: 300 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 300 }, async harness => {
     const { TopBar } = await loadClientModule('src/client/TopBar.tsx', harness)
     let open = false
     let calls = 0
@@ -3347,16 +2419,11 @@ test('TopBar repository button shows a relative path and toggles the overview wi
     render(null)
     assert.equal(calls, 3)
     assert.equal(trigger.attributes.get('aria-pressed'), 'true')
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('the worktree menu keeps its icon action in the header and explains only locked rows', async () => {
-  const harness = createHarness({ width: 300 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 300 }, async harness => {
     const { TopBar } = await loadClientModule('src/client/TopBar.tsx', harness)
     const worktrees = [
       { path: '/project', name: 'project', branch: 'main' },
@@ -3404,10 +2471,7 @@ test('the worktree menu keeps its icon action in the header and explains only lo
     assert.deepEqual(notes(), [], 'with no row locked the note stays away')
     harness.keyClick(create)
     assert.equal(created.length, 1)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('VcsView scopes in-flight writes per repository without locking another repository', async () => {
@@ -3931,10 +2995,7 @@ test('an overview row sync is unavailable while another write holds its reposito
 })
 
 test('VcsView stages a line directly, displays mixed file state, and replays the index action', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  const fakeWin = installFakeWindow()
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const repo = '/repo'
   const path = 'example.txt'
   const fingerprint = 'a'.repeat(64)
@@ -3986,7 +3047,6 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
       default: throw new Error(`unexpected route: ${parsed.pathname}`)
     }
   }
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'stage-session', t }))
     await harness.settle()
@@ -4131,18 +3191,11 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     await harness.settle()
     assert.deepEqual(writes[10], { sessionId: 'stage-session', repo, path, scope: 'unstaged', fingerprint: 'c'.repeat(64),
       lines: [{ hunk: 0, line: 1 }] })
-  } finally {
-    harness.unmount()
-    globalThis.fetch = savedFetch
-    fakeWin.restore()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree stages a group, a folder, or a file from its gutter and with s and u', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const writes = []
     const onStage = async target => { writes.push(target); return true }
@@ -4231,16 +3284,11 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     await mount([{ id: 'commit', header: false, entries: [{ path: 'src/a.js', status: 'M' }] }], { writable: false })
     assert.equal(tree().querySelector('.vcs-stage-gutter'), null, 'a commit has nothing to stage')
     assert.equal((await press('commit|src/a.js', 's')).prevented, false)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree keeps the cursor on the focused row when a refresh restores the reading row', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  try {
+  await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const groups = [
       { id: 'staged', header: true, entries: [{ path: 'docs/a.md', status: 'A' }] },
@@ -4264,17 +3312,12 @@ test('ChangeTree keeps the cursor on the focused row when a refresh restores the
     assert.equal(harness.document.activeElement, head('unstaged|src'))
     assert.equal(head('unstaged|src').props.tabIndex, 0, 'the focused row stays the cursor')
     assert.equal(head('staged|').props.tabIndex, -1)
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('FileDiff split layouts stage the exact side and suppress disabled actions', async () => {
   for (const wrap of [false, true]) {
-    const harness = createHarness({ width: 1000 })
-    const restore = harness.installGlobals()
-    try {
+    await withHarness({ width: 1000 }, async harness => {
       const { FileDiff } = await loadClientModule('src/client/diff/FileDiff.ts', harness)
       const writes = []
       const state = {
@@ -4316,17 +3359,12 @@ test('FileDiff split layouts stage the exact side and suppress disabled actions'
       assert.equal(disabledHunk.attributes.get('aria-disabled'), 'true')
       harness.mouseClick(disabledHunk)
       assert.equal(writes.length, 3)
-    } finally {
-      harness.unmount()
-      restore()
-    }
+    })
   }
 })
 
 test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed selections, and Escape dismissal', async () => {
-  const harness = createHarness({ width: 900 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const writes = []
     let leftTree = 0
@@ -4429,16 +3467,11 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
       fingerprint: 'u'.repeat(64),
       lines: [{ hunk: 0, line: 2 }, { hunk: 0, line: 3 }],
     })
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('ChangeTree runs s and u on focused hunk headers and restores hunk focus after refresh', async () => {
-  const harness = createHarness({ width: 900 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
     const writes = []
     let stagedFirst = false
@@ -4496,17 +3529,11 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
     await harness.settle()
     assert.equal(hunks().length, 1)
     assert.equal(harness.document.activeElement, hunks()[0], 'focus stays on the next remaining hunk header after refresh')
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('Git worktree lifecycle keeps filters, picks the created checkout, and falls back after removal', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  const fakeWin = installFakeWindow()
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const repo = '/repo'
   const sibling = '/topic'
   const head = 'a'.repeat(40)
@@ -4551,7 +3578,6 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     if (pathname === '/api/vcs.log') return json({ commits: [] })
     throw new Error(`unexpected route: ${pathname}`)
   }
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'lifecycle-session', t }))
     await harness.settle()
@@ -4636,18 +3662,11 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     assert.equal(rows()[0].attributes.get('title').split('\n')[0], repo)
     assert.equal(rows()[0].attributes.get('aria-checked'), 'true')
     assert.equal(ranges()[1].attributes.get('aria-checked'), 'true')
-  } finally {
-    harness.unmount()
-    globalThis.fetch = savedFetch
-    fakeWin.restore()
-    restore()
-  }
+  })
 })
 
 test('worktree dialog sends only the chosen backend fields and distinguishes Jujutsu deletion from forget', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 1000 }, async harness => {
     const { WorktreeDialog } = await loadClientModule('src/client/WorktreeDialog.tsx', harness)
     const body = harness.document.body
     const q = selector => body.querySelector(selector)
@@ -4703,17 +3722,11 @@ test('worktree dialog sends only the chosen backend fields and distinguishes Juj
     assert.match(textOf(q('.vcs-dialog')), /custom-name\/example\/linked.*worktree\.removeWorkspaceText/u)
     assert.equal(textOf(q('.vcs-button-danger')), 'worktree.deleteDirectory')
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 test('VcsView combines Git worktree and range choices and isolates diffs by worktree', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  const fakeWin = installFakeWindow()
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const source = '/repo'
   const sibling = '/elsewhere/other tree'
   const base = { sha: 'a'.repeat(40), refs: [], parents: [], author: 'Ada', subject: 'common base' }
@@ -4944,17 +3957,12 @@ test('VcsView combines Git worktree and range choices and isolates diffs by work
     assert.deepEqual(writes, [])
   } finally {
     releaseMainDirectory?.()
-    harness.unmount()
-    fakeWin.restore()
-    restore()
-    globalThis.fetch = savedFetch
   }
+  })
 })
 
 test('VcsView reads checked Jujutsu workspaces as commits and follows a rewritten workspace', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 1000 }, async harness => {
   const repo = '/jj-repo'
   const sibling = '/another checkout'
   const base = {
@@ -5123,16 +4131,12 @@ test('VcsView reads checked Jujutsu workspaces as commits and follows a rewritte
     assert.equal(body.querySelector('.vcs-worktree-row'), null)
   } finally {
     releaseSnapshot?.()
-    harness.unmount()
-    restore()
-    globalThis.fetch = savedFetch
   }
+  })
 })
 
 test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged focus, delete-remote danger, and branch checkout UX', async () => {
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 1000 }, async harness => {
     const { BranchDialog } = await loadClientModule('src/client/BranchDialogs.tsx', harness)
     const { TagDialog } = await loadClientModule('src/client/TagDialog.tsx', harness)
     const { CommitDialog } = await loadClientModule('src/client/CommitDialog.tsx', harness)
@@ -5359,10 +4363,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     await harness.settle()
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
     assert.deepEqual(submitted, { name: 'topic', checkout: true })
-  } finally {
-    harness.unmount()
-    restore()
-  }
+  })
 })
 
 
@@ -5372,7 +4373,7 @@ test('VcsView resets reads when a repository switches to another backend', async
   let backend = 'jujutsu'
   const reads = []
   const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 500 }, async harness => {
   globalThis.fetch = async url => {
     const { pathname } = new URL(url, 'http://127.0.0.1')
     if (pathname === '/api/vcs.repositories') {
@@ -5426,9 +4427,6 @@ test('VcsView resets reads when a repository switches to another backend', async
     }
     throw new Error(`unexpected route: ${pathname}`)
   }
-  const harness = createHarness({ width: 500 })
-  const restore = harness.installGlobals()
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'backend-switch', t, locale: 'en-US' }))
     await harness.settle()
@@ -5453,11 +4451,7 @@ test('VcsView resets reads when a repository switches to another backend', async
     assert.equal(body.querySelector('[aria-label="detail.back"]'), null, 'the backend change returns to the timeline')
     assert.notEqual(body.querySelector('.vcs-sidebar'), null)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /git history/u)
-  } finally {
-    harness.unmount()
-    restore()
-    globalThis.fetch = savedFetch
-  }
+  })
 })
 
 test('VcsView keeps keyboard navigation flowing across button clicks and Tab activation', async () => {
@@ -5539,7 +4533,7 @@ test('VcsView keeps keyboard navigation flowing across button clicks and Tab act
     })
   }
 
-  const savedFetch = globalThis.fetch
+  await withHarness({ width: 1000 }, async harness => {
   const savedClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard')
   globalThis.fetch = fetchImpl
   let copiedText = null
@@ -5547,8 +4541,6 @@ test('VcsView keeps keyboard navigation flowing across button clicks and Tab act
     value: { async writeText(text) { copiedText = text } },
     configurable: true,
   })
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
   try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-buttons', t, locale: 'en-US', focusRequest: 1 }))
@@ -5703,12 +4695,10 @@ test('VcsView keeps keyboard navigation flowing across button clicks and Tab act
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '3', 'movement key routes back to navigation stop')
   } finally {
-    harness.unmount()
-    restore()
-    globalThis.fetch = savedFetch
     if (savedClipboard === undefined) delete globalThis.navigator.clipboard
     else Object.defineProperty(globalThis.navigator, 'clipboard', savedClipboard)
   }
+  })
 })
 
 test('VcsView returns focus cleanly after branch switch, push, and Escape on branch menu', async () => {
@@ -5775,11 +4765,8 @@ test('VcsView returns focus cleanly after branch switch, push, and Escape on bra
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
   }
 
-  const savedFetch = globalThis.fetch
-  globalThis.fetch = fetchImpl
-  const harness = createHarness({ width: 1000 })
-  const restore = harness.installGlobals()
-  try {
+  await withHarness({ width: 1000 }, async harness => {
+    globalThis.fetch = fetchImpl
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-branch', t, locale: 'en-US', focusRequest: 1 }))
     await harness.settle()
@@ -5827,11 +4814,7 @@ test('VcsView returns focus cleanly after branch switch, push, and Escape on bra
     harness.keyDown(activeBranchBtn, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
-  } finally {
-    harness.unmount()
-    restore()
-    globalThis.fetch = savedFetch
-  }
+  })
 })
 
 test('VcsView claims keyboard readiness on window focus and visibility without stealing active inputs or modals', async () => {
@@ -5895,91 +4878,75 @@ test('VcsView claims keyboard readiness on window focus and visibility without s
   globalThis.fetch = fetchImpl
   try {
     // Hidden tab never claims focus, even with focusRequest > 0 or window focus.
-    {
-      const harness = createHarness({ width: 1000 })
-      const restore = harness.installGlobals()
-      try {
-        const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
-        harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-hidden', t, locale: 'en-US', visible: false, focusRequest: 1 }))
-        await harness.settle()
-        assert.equal(harness.document.activeElement, harness.document.body)
-        harness.dispatchWindow('focus')
-        assert.equal(harness.document.activeElement, harness.document.body)
-      } finally {
-        harness.unmount()
-        restore()
-      }
-    }
+    await withHarness({ width: 1000 }, async harness => {
+      const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
+      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-hidden', t, locale: 'en-US', visible: false, focusRequest: 1 }))
+      await harness.settle()
+      assert.equal(harness.document.activeElement, harness.document.body)
+      harness.dispatchWindow('focus')
+      assert.equal(harness.document.activeElement, harness.document.body)
+    })
 
     // Visible tab claims idle focus at focusRequest 0, and respects external textarea / modal + tree scrollTop.
-    {
-      const harness = createHarness({ width: 1000 })
-      const restore = harness.installGlobals()
-      try {
-        const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
-        const ModalShell = ({ showModal, visible = true }) => {
-          const children = [
-            harness.react.createElement('textarea', { key: 'composer', className: 'external-composer' }),
-            harness.react.createElement(VcsView, { key: 'vcs', sessionId: 'session-ready', t, locale: 'en-US', visible, focusRequest: 0 }),
-          ]
-          if (showModal) {
-            children.push(harness.react.createElement('div', { key: 'modal', 'aria-modal': 'true' }))
-          }
-          return harness.react.createElement('div', null, ...children)
+    await withHarness({ width: 1000 }, async harness => {
+      const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
+      const ModalShell = ({ showModal, visible = true }) => {
+        const children = [
+          harness.react.createElement('textarea', { key: 'composer', className: 'external-composer' }),
+          harness.react.createElement(VcsView, { key: 'vcs', sessionId: 'session-ready', t, locale: 'en-US', visible, focusRequest: 0 }),
+        ]
+        if (showModal) {
+          children.push(harness.react.createElement('div', { key: 'modal', 'aria-modal': 'true' }))
         }
-
-        harness.mount(harness.react.createElement(ModalShell, { showModal: false }))
-        await harness.settle()
-        assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1', 'visible panel claims idle body focus')
-
-        // External composer textarea must never lose focus on window focus or visibilitychange.
-        const composer = harness.document.body.querySelector('.external-composer')
-        composer.focus()
-        harness.dispatchWindow('focus')
-        harness.dispatchDocument('visibilitychange')
-        assert.equal(harness.document.activeElement, composer)
-
-        // External modal dialog blocks background focus stealing even when body holds focus.
-        harness.document.body.focus?.()
-        harness.document.activeElement = harness.document.body
-        harness.mount(harness.react.createElement(ModalShell, { showModal: true }))
-        await harness.settle()
-        harness.dispatchWindow('focus')
-        assert.equal(harness.document.activeElement, harness.document.body)
-
-        // With modal gone, enter ChangeTree, scroll, drop focus to body, and return to the window.
-        harness.mount(harness.react.createElement(ModalShell, { showModal: false }))
-        await harness.settle()
-        harness.dispatchWindow('focus')
-        assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
-        harness.keyDown(harness.document.activeElement, 'ArrowRight')
-        await harness.settle()
-        for (const observer of harness.intersections) observer.trigger(() => true)
-        await harness.settle()
-        assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
-
-        const treeEl = harness.document.body.querySelector('.vcs-tree')
-        treeEl.scrollTop = 75
-        harness.document.activeElement = harness.document.body
-        harness.dispatchWindow('focus')
-        harness.document.visibilityState = 'visible'
-        harness.dispatchDocument('visibilitychange')
-        assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
-        assert.equal(treeEl.scrollTop, 75, 'restoring window focus does not reset scroll position')
-      } finally {
-        harness.unmount()
-        restore()
+        return harness.react.createElement('div', null, ...children)
       }
-    }
+
+      harness.mount(harness.react.createElement(ModalShell, { showModal: false }))
+      await harness.settle()
+      assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1', 'visible panel claims idle body focus')
+
+      // External composer textarea must never lose focus on window focus or visibilitychange.
+      const composer = harness.document.body.querySelector('.external-composer')
+      composer.focus()
+      harness.dispatchWindow('focus')
+      harness.dispatchDocument('visibilitychange')
+      assert.equal(harness.document.activeElement, composer)
+
+      // External modal dialog blocks background focus stealing even when body holds focus.
+      harness.document.body.focus?.()
+      harness.document.activeElement = harness.document.body
+      harness.mount(harness.react.createElement(ModalShell, { showModal: true }))
+      await harness.settle()
+      harness.dispatchWindow('focus')
+      assert.equal(harness.document.activeElement, harness.document.body)
+
+      // With modal gone, enter ChangeTree, scroll, drop focus to body, and return to the window.
+      harness.mount(harness.react.createElement(ModalShell, { showModal: false }))
+      await harness.settle()
+      harness.dispatchWindow('focus')
+      assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
+      harness.keyDown(harness.document.activeElement, 'ArrowRight')
+      await harness.settle()
+      for (const observer of harness.intersections) observer.trigger(() => true)
+      await harness.settle()
+      assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
+
+      const treeEl = harness.document.body.querySelector('.vcs-tree')
+      treeEl.scrollTop = 75
+      harness.document.activeElement = harness.document.body
+      harness.dispatchWindow('focus')
+      harness.document.visibilityState = 'visible'
+      harness.dispatchDocument('visibilitychange')
+      assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
+      assert.equal(treeEl.scrollTop, 75, 'restoring window focus does not reset scroll position')
+    })
   } finally {
     globalThis.fetch = savedFetch
   }
 })
 
 test('the overview gear opens repository management with an empty drawer and refreshes after a successful save', async () => {
-  const harness = createHarness({ width: 700 })
-  const restore = harness.installGlobals()
-  const previousFetch = globalThis.fetch
+  await withHarness({ width: 700 }, async harness => {
   const requests = []
   const posts = []
   const sessionId = 'session-repository-config'
@@ -6050,7 +5017,6 @@ test('the overview gear opens repository management with an empty drawer and ref
     }
   }
 
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     const { document, react } = harness
     const body = document.body
@@ -6220,17 +5186,11 @@ test('the overview gear opens repository management with an empty drawer and ref
       sessionId, revision: 'three', scanDirectories: [], repositories: ['deep/path/repo'],
       backends: [{ path: 'deep/path/repo', vcs: 'git' }],
     })
-  } finally {
-    harness.unmount()
-    restore()
-    globalThis.fetch = previousFetch
-  }
+  })
 })
 
 test('VcsView leaves repository configuration read-only when the Host reports invalid JSON', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  const previousFetch = globalThis.fetch
+  await withHarness(async harness => {
   const code = 'repository-config-invalid'
   globalThis.fetch = async (url, options) => {
     assert.equal(options.method, 'GET')
@@ -6242,7 +5202,6 @@ test('VcsView leaves repository configuration read-only when the Host reports in
       : { scanDirectories: [], repositories: [], revision: 'invalid', error: code }
     return { ok: true, status: 200, async json() { return data } }
   }
-  try {
     const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harness)
     const { document, react } = harness
     const body = document.body
@@ -6257,18 +5216,11 @@ test('VcsView leaves repository configuration read-only when the Host reports in
     assert.match(textOf(dialog), /error.repositoryConfigInvalid/u)
     assert.equal(dialog.querySelector('[id="vcs-repository-config-path"]'), null)
     assert.equal(dialog.querySelector('[type="submit"]').props.disabled, true)
-  } finally {
-    harness.unmount()
-    restore()
-    globalThis.fetch = previousFetch
-  }
+  })
 })
 
 test('VcsView merges visible invalidations, keeps domains separate, and catches up after hiding', async () => {
-  const harness = createHarness()
-  const restore = harness.installGlobals()
-  const previousFetch = globalThis.fetch
-  const previousEventSource = globalThis.EventSource
+  await withHarness(async harness => {
   const sources = []
   globalThis.EventSource = class extends EventTarget {
     constructor(url) {
@@ -6441,200 +5393,183 @@ test('VcsView merges visible invalidations, keeps domains separate, and catches 
     assert.equal(textOf(narrowStat().querySelector('.vcs-add')), '+1')
   } finally {
     pendingStatus?.resolve()
-    harness.unmount()
-    restore()
-    globalThis.fetch = previousFetch
-    globalThis.EventSource = previousEventSource
   }
+  })
 })
 
 test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back, diff clicks/selection, narrow empty commit, and commitCache', async () => {
   // Part A: Timeline keeps focusRow mounted across large scroll offsets and handles PageUp/PageDown/Home/End.
-  {
-    const harness = createHarness()
-    const restore = harness.installGlobals()
-    try {
-      const { Timeline, ROW_HEIGHT } = await loadClientModule('src/client/history/Timeline.tsx', harness)
-      const commits = Array.from({ length: 50 }, (_, i) => ({
-        sha: i.toString(16).padStart(40, '1'),
-        parents: [],
-        refs: [],
-        author: 'Ada',
-        authorTime: 1_700_000_000_000 - i * 1000,
-        subject: `c-${i}`,
-      }))
-      const layout = { width: 1, rows: commits.map((_, i) => ({ x: 0, color: 0, lines: [], up: [], down: [], row: i + 1 })) }
-      const rows = [
-        { kind: 'worktree', node: 'worktree:/repo', head: null },
-        ...commits.map(commit => ({ kind: 'commit', node: commit.sha, commit })),
-      ]
-      let selected = 1
-      const renderTimeline = () => {
-        harness.mount(harness.react.createElement(Timeline, {
-          rows,
-          layout,
-          status: null,
-          worktrees: [{ id: 'worktree:/repo', path: '/repo', label: 'Working tree', status: null, statusState: 'ready', refLabel: null }],
-          selectedRow: selected,
-          onSelectRow(idx) { selected = idx; renderTimeline() },
-          onMove(delta) {
-            selected = Math.max(0, Math.min(commits.length, selected + delta))
-            renderTimeline()
-          },
-          onOpen() {},
-          t,
-          locale: 'en-US',
-          loading: false,
-          loadingMore: false,
-          error: null,
-          hasMore: false,
-          truncated: false,
-          onLoadMore() {},
-          onRetry() {},
-        }))
-      }
-      renderTimeline()
-      const scrollEl = harness.document.body.querySelector('.vcs-timeline-scroll')
-      scrollEl.clientHeight = ROW_HEIGHT * 4
-      for (const ro of harness.resizes) ro.callback()
-
-      const row1 = scrollEl.querySelector('[data-timeline-index="1"]')
-      row1.focus()
-      scrollEl.scrollTop = 1800
-      scrollEl.props.onScroll({ currentTarget: scrollEl })
-      const mountedRow1 = scrollEl.querySelector('[data-timeline-index="1"]')
-      assert.notEqual(mountedRow1, null, 'focused row stays mounted past overscan')
-      assert.equal(harness.document.activeElement, mountedRow1)
-
-      harness.keyDown(mountedRow1, 'j')
-      assert.equal(selected, 2)
-      assert.equal(scrollEl.scrollTop, 2 * ROW_HEIGHT, 'selectedRow scrolls back into view synchronously')
-      scrollEl.querySelector('[data-timeline-index="2"]').focus()
-
-      harness.keyDown(harness.document.activeElement, 'PageDown')
-      assert.equal(selected, 5)
-      harness.keyDown(harness.document.activeElement, 'End')
-      assert.equal(selected, commits.length)
-      scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
-      harness.keyDown(harness.document.activeElement, 'PageUp')
-      assert.equal(selected, commits.length - 3)
-      harness.keyDown(harness.document.activeElement, 'Home')
-      assert.equal(selected, 0)
-    } finally {
-      harness.unmount()
-      restore()
-    }
-  }
-
-  // Part B: ChangeTree `→` enters hunk 0, `↑`/`[` at top row scroll header to 0, PageUp/PageDown/Home/End, diff click vs selection.
-  {
-    const harness = createHarness()
-    const restore = harness.installGlobals()
-    try {
-      const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
-      const groups = [{
-        id: 'unstaged',
-        header: true,
-        entries: [
-          { path: 'a.js', status: 'M', added: 2, deleted: 2 },
-          { path: 'b.js', status: 'M', added: 1, deleted: 1 },
-        ],
-      }]
-      const rows = buildNodeRows(groups)
-      const budget = budgetFolds(streamSections(groups, {}, null))
-      const control = { current: null }
-      const api = {
-        async diff(_repo, target) {
-          return {
-            kind: 'text',
-            path: target.path,
-            before: true,
-            after: true,
-            hunks: [
-              { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ['-a1', '+b1'] },
-              { oldStart: 20, oldLines: 2, newStart: 20, newLines: 2, lines: ['-a2', '+b2'] },
-            ],
-          }
-        },
-      }
-      harness.mount(harness.react.createElement(ChangeTree, {
-        api,
-        repo: '/repo',
-        rev: null,
+  await withHarness(async harness => {
+    const { Timeline, ROW_HEIGHT } = await loadClientModule('src/client/history/Timeline.tsx', harness)
+    const commits = Array.from({ length: 50 }, (_, i) => ({
+      sha: i.toString(16).padStart(40, '1'),
+      parents: [],
+      refs: [],
+      author: 'Ada',
+      authorTime: 1_700_000_000_000 - i * 1000,
+      subject: `c-${i}`,
+    }))
+    const layout = { width: 1, rows: commits.map((_, i) => ({ x: 0, color: 0, lines: [], up: [], down: [], row: i + 1 })) }
+    const rows = [
+      { kind: 'worktree', node: 'worktree:/repo', head: null },
+      ...commits.map(commit => ({ kind: 'commit', node: commit.sha, commit })),
+    ]
+    let selected = 1
+    const renderTimeline = () => {
+      harness.mount(harness.react.createElement(Timeline, {
         rows,
-        budget,
-        folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
-        split: false,
-        wrap: false,
-        revision: 0,
-        cache: new Map(),
-        initialAnchor: null,
-        onReading() {},
-        onToggleRow() {},
-        onBulkFold() {},
-        onLeave() {},
-        control,
+        layout,
+        status: null,
+        worktrees: [{ id: 'worktree:/repo', path: '/repo', label: 'Working tree', status: null, statusState: 'ready', refLabel: null }],
+        selectedRow: selected,
+        onSelectRow(idx) { selected = idx; renderTimeline() },
+        onMove(delta) {
+          selected = Math.max(0, Math.min(commits.length, selected + delta))
+          renderTimeline()
+        },
+        onOpen() {},
         t,
         locale: 'en-US',
+        loading: false,
+        loadingMore: false,
+        error: null,
+        hasMore: false,
+        truncated: false,
+        onLoadMore() {},
+        onRetry() {},
       }))
-      harness.intersections[0].trigger(() => true)
-      await harness.settle()
-
-      const treeEl = harness.document.body.querySelector('.vcs-tree')
-      treeEl.scrollHeight = 1500
-      const groupWrap = treeEl.querySelector('.vcs-tree-group')
-      const [fileA, fileB] = treeEl.querySelectorAll('.vcs-tree-file')
-      const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
-      groupWrap.offsetTop = 80
-      groupWrap.offsetParent = treeEl
-      fileA.offsetTop = 120
-      fileA.offsetParent = treeEl
-      fileB.offsetTop = 700
-      fileB.offsetParent = treeEl
-      headers[0].offsetTop = 44
-      headers[1].offsetTop = 260
-      headers[2].offsetTop = 44
-      headers[3].offsetTop = 260
-
-      // Row 0 (`group`) scrolled down -> `[` / `ArrowUp` scrolls scrollTop back to 0 for the commit header.
-      const groupBtn = treeEl.querySelector('.vcs-tree-group-head')
-      groupBtn.focus()
-      treeEl.scrollTop = 80
-      harness.keyDown(groupBtn, 'ArrowUp')
-      assert.equal(treeEl.scrollTop, 0, 'ArrowUp on top row scrolls header into view')
-
-      // `]` onto open file a.js, then `ArrowRight` enters hunk 0 directly.
-      harness.keyDown(groupBtn, ']')
-      assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
-      harness.keyDown(harness.document.activeElement, 'ArrowRight')
-      assert.equal(harness.document.activeElement, headers[0], 'Right on open file steps into its first hunk')
-
-      // PageDown, PageUp, End, Home.
-      harness.keyDown(headers[0], 'PageDown')
-      assert.equal(treeEl.scrollTop > 0, true)
-      harness.keyDown(harness.document.activeElement, 'End')
-      assert.equal(harness.document.activeElement, headers[3])
-      harness.keyDown(harness.document.activeElement, 'PageUp')
-      assert.equal(treeEl.scrollTop < 1000, true)
-      harness.keyDown(harness.document.activeElement, 'Home')
-      assert.equal(treeEl.scrollTop, 0)
-      assert.equal(harness.document.activeElement, groupBtn)
-
-      // Clicking a diff line focuses its hunk stop; a non-collapsed text selection keeps selection intact.
-      const diffLineA1 = fileA.querySelector('[data-diff-line]')
-      harness.mouseClick(diffLineA1)
-      assert.equal(harness.document.activeElement, headers[0])
-
-      harness.setSelection('copied diff text')
-      const fileBLine = fileB.querySelector('[data-diff-line]')
-      harness.mouseClick(fileBLine)
-      assert.equal(harness.document.activeElement, headers[0], 'text selection preserves focus/selection instead of jumping')
-      harness.setSelection('')
-    } finally {
-      harness.unmount()
-      restore()
     }
-  }
+    renderTimeline()
+    const scrollEl = harness.document.body.querySelector('.vcs-timeline-scroll')
+    scrollEl.clientHeight = ROW_HEIGHT * 4
+    for (const ro of harness.resizes) ro.callback()
+
+    const row1 = scrollEl.querySelector('[data-timeline-index="1"]')
+    row1.focus()
+    scrollEl.scrollTop = 1800
+    scrollEl.props.onScroll({ currentTarget: scrollEl })
+    const mountedRow1 = scrollEl.querySelector('[data-timeline-index="1"]')
+    assert.notEqual(mountedRow1, null, 'focused row stays mounted past overscan')
+    assert.equal(harness.document.activeElement, mountedRow1)
+
+    harness.keyDown(mountedRow1, 'j')
+    assert.equal(selected, 2)
+    assert.equal(scrollEl.scrollTop, 2 * ROW_HEIGHT, 'selectedRow scrolls back into view synchronously')
+    scrollEl.querySelector('[data-timeline-index="2"]').focus()
+
+    harness.keyDown(harness.document.activeElement, 'PageDown')
+    assert.equal(selected, 5)
+    harness.keyDown(harness.document.activeElement, 'End')
+    assert.equal(selected, commits.length)
+    scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
+    harness.keyDown(harness.document.activeElement, 'PageUp')
+    assert.equal(selected, commits.length - 3)
+    harness.keyDown(harness.document.activeElement, 'Home')
+    assert.equal(selected, 0)
+  })
+
+  // Part B: ChangeTree `→` enters hunk 0, `↑`/`[` at top row scroll header to 0, PageUp/PageDown/Home/End, diff click vs selection.
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/client/detail/ChangeTree.tsx', harness)
+    const groups = [{
+      id: 'unstaged',
+      header: true,
+      entries: [
+        { path: 'a.js', status: 'M', added: 2, deleted: 2 },
+        { path: 'b.js', status: 'M', added: 1, deleted: 1 },
+      ],
+    }]
+    const rows = buildNodeRows(groups)
+    const budget = budgetFolds(streamSections(groups, {}, null))
+    const control = { current: null }
+    const api = {
+      async diff(_repo, target) {
+        return {
+          kind: 'text',
+          path: target.path,
+          before: true,
+          after: true,
+          hunks: [
+            { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ['-a1', '+b1'] },
+            { oldStart: 20, oldLines: 2, newStart: 20, newLines: 2, lines: ['-a2', '+b2'] },
+          ],
+        }
+      },
+    }
+    harness.mount(harness.react.createElement(ChangeTree, {
+      api,
+      repo: '/repo',
+      rev: null,
+      rows,
+      budget,
+      folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
+      split: false,
+      wrap: false,
+      revision: 0,
+      cache: new Map(),
+      initialAnchor: null,
+      onReading() {},
+      onToggleRow() {},
+      onBulkFold() {},
+      onLeave() {},
+      control,
+      t,
+      locale: 'en-US',
+    }))
+    harness.intersections[0].trigger(() => true)
+    await harness.settle()
+
+    const treeEl = harness.document.body.querySelector('.vcs-tree')
+    treeEl.scrollHeight = 1500
+    const groupWrap = treeEl.querySelector('.vcs-tree-group')
+    const [fileA, fileB] = treeEl.querySelectorAll('.vcs-tree-file')
+    const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
+    groupWrap.offsetTop = 80
+    groupWrap.offsetParent = treeEl
+    fileA.offsetTop = 120
+    fileA.offsetParent = treeEl
+    fileB.offsetTop = 700
+    fileB.offsetParent = treeEl
+    headers[0].offsetTop = 44
+    headers[1].offsetTop = 260
+    headers[2].offsetTop = 44
+    headers[3].offsetTop = 260
+
+    // Row 0 (`group`) scrolled down -> `[` / `ArrowUp` scrolls scrollTop back to 0 for the commit header.
+    const groupBtn = treeEl.querySelector('.vcs-tree-group-head')
+    groupBtn.focus()
+    treeEl.scrollTop = 80
+    harness.keyDown(groupBtn, 'ArrowUp')
+    assert.equal(treeEl.scrollTop, 0, 'ArrowUp on top row scrolls header into view')
+
+    // `]` onto open file a.js, then `ArrowRight` enters hunk 0 directly.
+    harness.keyDown(groupBtn, ']')
+    assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
+    harness.keyDown(harness.document.activeElement, 'ArrowRight')
+    assert.equal(harness.document.activeElement, headers[0], 'Right on open file steps into its first hunk')
+
+    // PageDown, PageUp, End, Home.
+    harness.keyDown(headers[0], 'PageDown')
+    assert.equal(treeEl.scrollTop > 0, true)
+    harness.keyDown(harness.document.activeElement, 'End')
+    assert.equal(harness.document.activeElement, headers[3])
+    harness.keyDown(harness.document.activeElement, 'PageUp')
+    assert.equal(treeEl.scrollTop < 1000, true)
+    harness.keyDown(harness.document.activeElement, 'Home')
+    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(harness.document.activeElement, groupBtn)
+
+    // Clicking a diff line focuses its hunk stop; a non-collapsed text selection keeps selection intact.
+    const diffLineA1 = fileA.querySelector('[data-diff-line]')
+    harness.mouseClick(diffLineA1)
+    assert.equal(harness.document.activeElement, headers[0])
+
+    harness.setSelection('copied diff text')
+    const fileBLine = fileB.querySelector('[data-diff-line]')
+    harness.mouseClick(fileBLine)
+    assert.equal(harness.document.activeElement, headers[0], 'text selection preserves focus/selection instead of jumping')
+    harness.setSelection('')
+  })
 
   // Part C: Narrow single-column 0-file commit row click -> detail (`←` returns to timeline) + DetailPane commitCache.
   {
@@ -6697,9 +5632,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
-    const harnessNarrow = createHarness({ width: 620 })
-    const restoreNarrow = harnessNarrow.installGlobals()
-    try {
+    await withHarness({ width: 620 }, async harnessNarrow => {
       const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harnessNarrow)
       harnessNarrow.mount(harnessNarrow.react.createElement(VcsView, { sessionId: 'session-narrow-empty', t, locale: 'en-US', focusRequest: 1 }))
       await harnessNarrow.settle()
@@ -6711,46 +5644,38 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
       harnessNarrow.keyDown(harnessNarrow.document.activeElement, 'ArrowLeft')
       await harnessNarrow.settle()
       assert.equal(harnessNarrow.document.activeElement?.dataset?.timelineIndex, '2', 'Left on 0-file commit detail returns to timeline')
-    } finally {
-      harnessNarrow.unmount()
-      restoreNarrow()
-    }
+    })
 
     // Wide layout: commitCache prevents refetching visited commits on j/k until Refresh.
     commitCalls.clear()
-    const harnessWide = createHarness({ width: 1000 })
-    const restoreWide = harnessWide.installGlobals()
     try {
-      const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harnessWide)
-      harnessWide.mount(harnessWide.react.createElement(VcsView, { sessionId: 'session-cache', t, locale: 'en-US', focusRequest: 1 }))
-      await harnessWide.settle()
-      assert.equal(commitCalls.get(c1), 1)
-      harnessWide.keyDown(harnessWide.document.activeElement, 'j')
-      await harnessWide.settle()
-      assert.equal(commitCalls.get(c2), 1)
-      harnessWide.keyDown(harnessWide.document.activeElement, 'k')
-      await harnessWide.settle()
-      harnessWide.keyDown(harnessWide.document.activeElement, 'j')
-      await harnessWide.settle()
-      assert.equal(commitCalls.get(c1), 1, 'revisiting c1 hits commitCache')
-      assert.equal(commitCalls.get(c2), 1, 'revisiting c2 hits commitCache')
+      await withHarness({ width: 1000 }, async harnessWide => {
+        const { VcsView } = await loadClientModule('src/client/VcsView.tsx', harnessWide)
+        harnessWide.mount(harnessWide.react.createElement(VcsView, { sessionId: 'session-cache', t, locale: 'en-US', focusRequest: 1 }))
+        await harnessWide.settle()
+        assert.equal(commitCalls.get(c1), 1)
+        harnessWide.keyDown(harnessWide.document.activeElement, 'j')
+        await harnessWide.settle()
+        assert.equal(commitCalls.get(c2), 1)
+        harnessWide.keyDown(harnessWide.document.activeElement, 'k')
+        await harnessWide.settle()
+        harnessWide.keyDown(harnessWide.document.activeElement, 'j')
+        await harnessWide.settle()
+        assert.equal(commitCalls.get(c1), 1, 'revisiting c1 hits commitCache')
+        assert.equal(commitCalls.get(c2), 1, 'revisiting c2 hits commitCache')
 
-      harnessWide.mouseClick(harnessWide.document.body.querySelector('[aria-label="top.refresh"]'))
-      await harnessWide.settle()
-      assert.equal(commitCalls.get(c2), 2, 'Refresh clears commitCache and refetches selected commit')
+        harnessWide.mouseClick(harnessWide.document.body.querySelector('[aria-label="top.refresh"]'))
+        await harnessWide.settle()
+        assert.equal(commitCalls.get(c2), 2, 'Refresh clears commitCache and refetches selected commit')
+      })
     } finally {
-      harnessWide.unmount()
-      restoreWide()
       globalThis.fetch = savedFetch
     }
   }
 })
 
 test('overview opens the stash itself; row menu and Apply/Branch dialogs keep their keyboard and check state', async () => {
-  const harness = createHarness({ width: 1600 })
-  const restore = harness.installGlobals()
-  const previousFetch = globalThis.fetch
-  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  await withHarness({ width: 1600 }, async harness => {
   const sessionId = 'stash-panel'
   let stored = JSON.stringify({ repo: tileAlpha, overview: true })
   Object.defineProperty(globalThis, 'sessionStorage', {
@@ -6871,12 +5796,8 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
     assert.deepEqual(writes, [])
   } finally {
     for (const check of checks) check.resolve(Response.json({}))
-    harness.unmount()
-    restore()
-    globalThis.fetch = previousFetch
-    if (previousStorage === undefined) delete globalThis.sessionStorage
-    else Object.defineProperty(globalThis, 'sessionStorage', previousStorage)
   }
+  })
 })
 
 const activityCommit = (repo, sha, subject, time, parents = []) => ({
