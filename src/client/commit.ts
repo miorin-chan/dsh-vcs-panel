@@ -75,11 +75,7 @@ export const COMMIT_BUSY_KEYS: Readonly<Record<string, string>> = Object.freeze(
   reset: 'commit.resetting',
 })
 
-/**
- * Look up one commit action's metadata by action id.
- * @param action - commit action id.
- * @returns its metadata, or undefined for an unknown id.
- */
+/** Look up one commit action's metadata by action id. */
 export function commitActionMeta(action: string): CommitActionMeta | undefined {
   // Callers hold an action id from the list above; the lookup keeps the
   // unknown string they pass instead of widening the table to an index map.
@@ -101,11 +97,7 @@ export interface CommitActionTarget {
   relation?: string
 }
 
-/**
- * Actions the menu offers for one commit, in display order.
- * @param target - the commit, branch state, and reachability relation.
- * @returns action ids.
- */
+/** Actions the menu offers for one commit, in display order. */
 export function commitActions({ commit, currentBranch, head, relation = 'unknown' }: CommitActionTarget): CommitAction[] {
   const actions: CommitAction[] = ['add-tag', 'create-branch']
   const atHead = typeof head === 'string' && head !== '' && commit.sha === head
@@ -129,11 +121,7 @@ export function commitActions({ commit, currentBranch, head, relation = 'unknown
   return actions
 }
 
-/**
- * Whether an action rewrites history or can discard changes.
- * @param action - commit action id.
- * @returns whether it is destructive.
- */
+/** Whether an action rewrites history or can discard changes. */
 export function isDestructiveCommitAction(action: string): boolean {
   return commitActionMeta(action)?.destructive === true
 }

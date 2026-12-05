@@ -69,11 +69,7 @@ async function requireCurrentBranch(git: GitRunner, root: string, signal: AbortS
   return branch
 }
 
-/**
- * Split one `<commit> <parent>...` line into the commit and its parents.
- * @param stdout - `git rev-list --parents -n 1` output.
- * @returns the parsed line.
- */
+/** Split one `<commit> <parent>...` line into the commit and its parents. */
 function parseParents(stdout: string): { sha: string; parents: string[] } | null {
   const line = stdout.trim().split('\n')[0] ?? ''
   const [sha, ...parents] = line.split(/\s+/u).filter(part => part !== '')
@@ -81,11 +77,7 @@ function parseParents(stdout: string): { sha: string; parents: string[] } | null
   return { sha, parents }
 }
 
-/**
- * Map a failed checkout to the stable error.
- * @param stderr - the command's stderr tail.
- * @returns the route error.
- */
+/** Map a failed checkout to the stable error. */
 function checkoutFailure(stderr: string): VcsError {
   if (workingTreeBlocked(stderr) || /already checked out/iu.test(stderr)) {
     return new VcsError(
@@ -97,12 +89,7 @@ function checkoutFailure(stderr: string): VcsError {
   return new VcsError('commit-failed', 'The commit could not be checked out.', redactDetail(stderr))
 }
 
-/**
- * Map a failed work-tree operation to the stable error.
- * @param stderr - the command's stderr tail.
- * @param fallback - message for an unclassified failure.
- * @returns the route error.
- */
+/** Map a failed work-tree operation to the stable error. */
 function workTreeFailure(stderr: string, fallback: string): VcsError {
   if (workingTreeBlocked(stderr)) {
     return new VcsError(

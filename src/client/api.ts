@@ -69,8 +69,6 @@ export interface ApiFailure {
  *
  * The value is thrown by the transport, a JSON decode, or the Host's error
  * response; the panel only ever inspects these fields.
- * @param error - the caught value.
- * @returns the failure fields, or an empty object for a non-object value.
  */
 export function failureOf(error: unknown): ApiFailure {
   return typeof error === 'object' && error !== null ? error as ApiFailure : {}
@@ -85,11 +83,6 @@ export class ApiError extends Error {
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 
-  /**
-   * @param code - Host error code.
-   * @param message - message safe to render.
-   * @param status - HTTP status.
-   */
   constructor(code: string, message: string, status: number, error?: Record<string, unknown>) {
     super(message)
     this.name = 'ApiError'
@@ -504,11 +497,7 @@ export interface Api {
   worktree(repo: string, request: WorktreeRequest): Promise<{ path: string }>
 }
 
-/**
- * Build the query string for one request.
- * @param params - query values.
- * @returns the query string including the leading `?`.
- */
+/** Build the query string for one request. */
 export function queryString(params: QueryParams): string {
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -532,12 +521,7 @@ function toAbortError(error: unknown): unknown {
   return new DOMException('The request was aborted.', 'AbortError')
 }
 
-/**
- * Create the Session-scoped API.
- * @param sessionId - the open Conversation Session.
- * @param options - injection seams for tests.
- * @returns the route methods.
- */
+/** Create the Session-scoped API. */
 export function createApi(sessionId: string, options: ApiOptions = {}): Api {
   const {
     fetchImpl = globalThis.fetch, base = '', worktreeOf = null, clientId = null,
@@ -549,12 +533,7 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
     worktreeOf === null ? { repo } : { repo: worktreeOf, worktree: repo }
   )
 
-  /**
-   * Decode one Host answer, turning a non-2xx status into an {@link ApiError}.
-   * @param response - the transport answer.
-   * @param signal - cancellation.
-   * @returns the decoded body.
-   */
+  /** Decode one Host answer, turning a non-2xx status into an {@link ApiError}. */
   async function decode(response: Response, signal?: AbortSignal): Promise<Record<string, unknown>> {
     let body: unknown = null
     let bodyFailed = false
@@ -601,9 +580,6 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
   /**
    * One JSON write. It carries no AbortSignal: once sent, the Host finishes it
    * even if the panel goes away.
-   * @param path - exact Host route path.
-   * @param values - body values besides the Session.
-   * @returns the decoded body.
    */
   async function post<T>(path: string, values: Record<string, unknown>): Promise<T> {
     let response: Response

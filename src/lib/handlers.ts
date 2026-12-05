@@ -208,34 +208,19 @@ function optionalBoolean(body: Record<string, unknown>, key: string): boolean {
   return value === true
 }
 
-/**
- * Clamp a number into a range.
- * @param value - the number.
- * @param min - lowest accepted value.
- * @param max - highest accepted value.
- * @returns the clamped value.
- */
+/** Clamp a number into a range. */
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
 
-/**
- * Read an optional integer query value.
- * @param value - the query value.
- * @param fallback - value when the query omits it.
- * @returns the number, or undefined when malformed.
- */
+/** Read an optional integer query value. */
 function readInteger(value: string | null, fallback: number): number | undefined {
   if (value === null) return fallback
   if (!/^-?\d+$/u.test(value)) return undefined
   return Number(value)
 }
 
-/**
- * Read a non-negative safe integer query value.
- * @param value - the query value.
- * @returns the integer, or undefined when missing or malformed.
- */
+/** Read a non-negative safe integer query value. */
 function readNonNegativeInteger(value: string | null): number | undefined {
   if (value === null || !/^\d+$/u.test(value)) return undefined
   const parsed = Number(value)
@@ -246,8 +231,6 @@ function readNonNegativeInteger(value: string | null): number | undefined {
  * Validate the files of a group or folder write. Each names a repository-relative
  * file, or with a trailing slash an untracked directory to stage; a rename may
  * name its original path.
- * @param body - the request.
- * @returns the files.
  */
 function readStagingFiles(body: Record<string, unknown>): { scope: StagingFilesScope; files: StagingFileRequest[] } {
   const { scope, files } = body
@@ -285,21 +268,13 @@ function readStagingFiles(body: Record<string, unknown>): { scope: StagingFilesS
 /**
  * Whether a request value can name a branch, tag, or remote. The backend
  * adds the repository's own listing and ref-format checks on top.
- * @param value - the request value.
- * @returns whether it is a usable name.
  */
 function isRefName(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && value.length <= 255
     && !/[\u0000-\u0020\u007f]/u.test(value) && !value.startsWith('-')
 }
 
-/**
- * Build the route handlers bound to one host context.
- *
- * @param ctx - Host context carrying `sessions`, `fs`, and `subprocess`.
- * @param options - shared backend and turn-head state.
- * @returns one request handler per route.
- */
+/** Build the route handlers bound to one host context. */
 export function createHandlers(ctx: HandlersContext, {
   backends = createBackends(ctx), turnTracker = ctx?.turnTracker, watchHub = createWatchHub(ctx), signal: lifetime,
 }: CreateHandlersOptions = {}): VcsRouteHandlers {
@@ -307,9 +282,6 @@ export function createHandlers(ctx: HandlersContext, {
    * Resolve the session a request addresses to its working directory.
    * The client sends a session identity rather than a path, so the browser
    * cannot aim this plugin at an arbitrary directory.
-   * @param query - the request query.
-   * @returns the session id and working directory.
-   * @throws when the session or its directory is missing.
    */
   async function requireSession(query: URLSearchParams): Promise<RequestSession> {
     const sessionId = query.get('sessionId')
@@ -328,9 +300,6 @@ export function createHandlers(ctx: HandlersContext, {
   /**
    * Resolve the request's repository query against what discovery offers,
    * never against the string alone.
-   * @param query - the request query.
-   * @param signal - cancellation.
-   * @returns the repository.
    */
   async function requireRepository(query: URLSearchParams, signal: AbortSignal): Promise<RepositoryTarget> {
     const { cwd } = await requireSession(query)
@@ -809,14 +778,7 @@ export function createHandlers(ctx: HandlersContext, {
     return { store, keys }
   }
 
-  /**
-   * Run one write under the repository's single-flight lock.
-   * @param repo - the resolved repository.
-   * @param request - the write request.
-   * @param run - the write, returning the JSON payload.
-   * @param options - refresh bookkeeping for this write.
-   * @returns the JSON answer.
-   */
+  /** Run one write under the repository's single-flight lock. */
   async function runWrite(
     repo: RepositoryTarget,
     request: Request,
@@ -854,10 +816,6 @@ export function createHandlers(ctx: HandlersContext, {
    * The body is JSON, which a cross-site form cannot send without a CORS
    * preflight, and a browser-declared cross-site request is refused outright.
    * Only the session's ordinary repositories can be written to.
-   *
-   * @param request - the write request.
-   * @param label - human name of the action, for messages.
-   * @returns the parsed body and its target.
    */
   async function readWrite(request: Request, label: string, allowLifecycleTarget = false): Promise<WriteRequest> {
     if (request.method !== 'POST') throw badRequest(`${label} is a POST request.`)
@@ -1431,8 +1389,6 @@ export function createHandlers(ctx: HandlersContext, {
   /**
    * Turn a thrown route failure into its JSON answer, except for a cancelled
    * request, which keeps its abort so the transport can drop it.
-   * @param handler - the route implementation.
-   * @returns the guarded handler.
    */
   function wrap(handler: RouteHandler, honorRequestAbort = true): RouteHandler {
     return async function route(request: Request): Promise<Response> {

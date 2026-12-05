@@ -29,11 +29,7 @@ export interface JjWorkspaceRecord {
   current: boolean
 }
 
-/**
- * Parse structured output, never the human-readable workspace summary.
- * @param stdout - template output, one JSON object per line.
- * @returns the parsed workspace records.
- */
+/** Parse structured output, never the human-readable workspace summary. */
 export function parseJjWorkspaces(stdout: string): JjWorkspaceRecord[] {
   return parseJjRecords(stdout).flatMap(record => {
     if (typeof record.name !== 'string' || record.name === '' || !isFullSha(record.head)) return []
@@ -95,15 +91,7 @@ export async function readWorkspaces(
   return result.exitCode === 0 ? parseJjWorkspaces(result.stdout) : null
 }
 
-/**
- * Only a live workspace with the same store and registered name can be browsed.
- * @param ctx - plugin context with the filesystem capability.
- * @param runner - the `jj` runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @param options - which trees to offer and a common directory already resolved.
- * @returns each browsable workspace, anchor first.
- */
+/** Only a live workspace with the same store and registered name can be browsed. */
 export async function* discoverJjWorkspaces(
   ctx: Context,
   runner: JujutsuRunner,

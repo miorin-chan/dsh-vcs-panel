@@ -73,11 +73,7 @@ const EXTENSION_LANGUAGES: Readonly<Record<string, string | undefined>> = Object
   Object.fromEntries(EXTENSION_GROUPS.flatMap(([lang, exts]) => exts.map(ext => [ext, lang] as const))),
 )
 
-/**
- * Resolve a file path to a supported language id.
- * @param path - repository path, slash or backslash separated.
- * @returns canonical language id, or `undefined` when unsupported.
- */
+/** Resolve a file path to a supported language id. */
 export function languageForPath(path: string): string | undefined {
   if (typeof path !== 'string') return undefined
   const slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
@@ -410,10 +406,6 @@ type LineScanner = (line: string, state: ScanState) => CodeToken[]
 /**
  * Scan one line with the shared lexer used by most languages.
  * The per-language `spec` decides comments, quotes, keywords, and classification.
- * @param line - source line.
- * @param state - carried state for this file.
- * @param spec - normalized language spec.
- * @returns tokens.
  */
 function scanCStyle(line: string, state: ScanState, spec: LanguageSpec): CodeToken[] {
   const out = lineEmitter()
@@ -1120,9 +1112,6 @@ export const SUPPORTED_LANGUAGES: readonly string[] = Object.freeze([...SCANNERS
 /**
  * Tokenize `lines` as `language` with a fresh per-file state.
  * Pure function: calling it twice with the same input yields equal output.
- * @param language - canonical language id, as returned by `languageForPath`.
- * @param lines - source lines, without trailing newlines.
- * @returns one token array per line, or `undefined` when unsupported.
  */
 export function tokenizeLines(language: string, lines: readonly string[]): CodeToken[][] | undefined {
   const scan = SCANNERS.get(language)
@@ -1136,12 +1125,7 @@ export function tokenizeLines(language: string, lines: readonly string[]): CodeT
   return result
 }
 
-/**
- * Highlight one file's lines.
- * @param path - file path used to pick the language.
- * @param lines - source lines, without trailing newlines.
- * @returns one token array per line, or `undefined` when the language is unsupported.
- */
+/** Highlight one file's lines. */
 export function highlightLines(path: string, lines: readonly string[]): CodeToken[][] | undefined {
   const language = languageForPath(path)
   if (language === undefined) return undefined

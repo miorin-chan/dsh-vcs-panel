@@ -32,13 +32,7 @@ interface IndexedCluster {
   hunks: IndexedHunk[]
 }
 
-/**
- * Annotate one hunk in index coordinates. Odd positions are gaps before an index line.
- * @param hunk - the served hunk.
- * @param side - the comparison the hunk came from.
- * @param position - the hunk's position within its comparison.
- * @returns the hunk with its rows in index coordinates.
- */
+/** Annotate one hunk in index coordinates. Odd positions are gaps before an index line. */
 function indexHunk(hunk: VcsHunk, side: DiffSide, position: number): IndexedHunk {
   const staged = side === 'staged'
   const start = staged ? hunk.newStart : hunk.oldStart

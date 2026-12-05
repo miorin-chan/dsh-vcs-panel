@@ -61,12 +61,7 @@ interface MenuPoint {
   y: number
 }
 
-/**
- * Keep one menu inside the viewport.
- * @param point - the opening point.
- * @param size - measured or estimated menu size.
- * @returns the fixed position.
- */
+/** Keep one menu inside the viewport. */
 function menuPosition(point: MenuPoint, size: MenuSize): MenuPosition {
   if (typeof window === 'undefined') return { left: point.x, top: point.y }
   return {
@@ -111,10 +106,7 @@ interface MeasuredMenu {
   height: number
 }
 
-/**
- * Render the open ref or commit actions menu.
- * @param props - target, busy state, and callbacks.
- */
+/** Render the open ref or commit actions menu. */
 export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefActionsMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [measured, setMeasured] = useState<MeasuredMenu | null>(null)

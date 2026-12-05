@@ -367,11 +367,7 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
     : null
 }
 
-/**
- * Manage repository writes, shared ref/commit menus, and action dialogs.
- * @param params - panel state and callbacks.
- * @returns the controller the panel renders and calls.
- */
+/** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
   api, sessionId, repo, stateRef, sessionRef, statusData, capabilities,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,

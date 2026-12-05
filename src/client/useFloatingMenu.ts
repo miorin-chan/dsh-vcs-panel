@@ -37,9 +37,6 @@ export interface FloatingMenuHandlers {
  *
  * Scrolling inside `menuRef` itself is ignored so overflowing menus can scroll
  * via mouse wheel or Arrow keys without closing themselves.
- *
- * @param options - menu refs and dismissal rules.
- * @returns keyboard and blur handlers.
  */
 export function useFloatingMenu({
   open, menuRef, triggerRef, itemSelector, onClose, dismissOnScroll = true,

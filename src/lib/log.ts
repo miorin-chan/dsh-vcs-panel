@@ -58,11 +58,7 @@ export interface LogCommit extends CommitNode {
   refs: Ref[]
 }
 
-/**
- * Classify one fully-qualified decorated ref name.
- * @param name - a ref name such as `refs/heads/main`.
- * @returns the short ref, or undefined for a ref this view does not show.
- */
+/** Classify one fully-qualified decorated ref name. */
 export function classifyRefName(name: string): Ref | undefined {
   if (name.startsWith('refs/heads/')) {
     return { name: name.slice('refs/heads/'.length), kind: 'branch' }
@@ -84,9 +80,6 @@ export function classifyRefName(name: string): Ref | undefined {
  * branch becomes that branch marked `current`; a bare `HEAD` (detached) stays
  * its own `head` ref, so a detached HEAD at a branch tip is not mistaken for
  * being on that branch.
- *
- * @param value - the decoration text, possibly empty.
- * @returns the refs.
  */
 export function parseDecoration(value: string): Ref[] {
   const refs: Ref[] = []
@@ -122,10 +115,6 @@ export function parseDecoration(value: string): Ref[] {
  * itself contain slashes. Matching configured remote names longest-first keeps
  * `origin/feature/topic` split as `origin` + `feature/topic` when only
  * `origin` exists, and as the longer remote when one is configured.
- *
- * @param commits - parsed commits with `refs`.
- * @param remotes - configured remote names.
- * @returns the commits, with split metadata on resolved remote refs.
  */
 export function annotateRemoteRefs<T extends { refs: Ref[] }>(commits: T[], remotes: string[]): T[] {
   const ordered = [...remotes].sort((first, second) => second.length - first.length)
@@ -150,11 +139,7 @@ export function annotateRemoteRefs<T extends { refs: Ref[] }>(commits: T[], remo
   })
 }
 
-/**
- * Parse one `git for-each-ref --format=%(refname)` or `%(refname)%00%(HEAD)` line list.
- * @param text - newline-separated ref records.
- * @returns the refs.
- */
+/** Parse one `git for-each-ref --format=%(refname)` or `%(refname)%00%(HEAD)` line list. */
 export function parseRefNames(text: string): Ref[] {
   const refs: Ref[] = []
   for (const line of text.split('\n')) {
@@ -168,11 +153,7 @@ export function parseRefNames(text: string): Ref[] {
   return refs
 }
 
-/**
- * Parse formatted `git log` output into commit rows.
- * @param text - one record per line, fields NUL-separated.
- * @returns the commits, newest first as git printed them.
- */
+/** Parse formatted `git log` output into commit rows. */
 export function parseLog(text: string): LogCommit[] {
   const commits: LogCommit[] = []
   for (const line of text.split('\n')) {

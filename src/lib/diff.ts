@@ -42,10 +42,6 @@ export interface DiffComparison {
  * are `\ No newline at end of file` markers. `before` and `after` come from the
  * `/dev/null` headers, so a created or deleted file is recognisable even when
  * the file is empty and produces no hunk.
- *
- * @param text - unified diff output.
- * @param markNoNewline - receives the location of an EOF marker's line.
- * @returns the parsed comparison.
  */
 export function parseUnifiedDiff(
   text: string,
@@ -86,28 +82,18 @@ export function parseUnifiedDiff(
  * How many files one diff output describes.
  * More than one means the requested path matched a directory or a broad
  * pathspec, which this view never renders as a single file.
- * @param text - diff output.
- * @returns the number of `diff --git` headers.
  */
 export function fileHeaderCount(text: string): number {
   const matched = text.match(/^diff --git /gmu)
   return matched === null ? 0 : matched.length
 }
 
-/**
- * Whether git reported a binary comparison in its human diff.
- * @param text - diff output.
- * @returns true for a "Binary files ... differ" record.
- */
+/** Whether git reported a binary comparison in its human diff. */
 export function isBinaryDiff(text: string): boolean {
   return /^Binary files .* differ$/mu.test(text)
 }
 
-/**
- * Present a whole file as one all-additions hunk.
- * @param text - the file's decoded text.
- * @returns the comparison.
- */
+/** Present a whole file as one all-additions hunk. */
 export function syntheticNewFile(text: string): DiffComparison {
   const lines = text.split('\n')
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
@@ -123,11 +109,7 @@ export function syntheticNewFile(text: string): DiffComparison {
   return { hunks, before: false, after: true }
 }
 
-/**
- * Total number of rendered hunk lines.
- * @param hunks - the hunks.
- * @returns the line count.
- */
+/** Total number of rendered hunk lines. */
 export function countRenderedLines(hunks: { lines: string[] }[]): number {
   let total = 0
   for (const hunk of hunks) total += hunk.lines.length
@@ -140,9 +122,6 @@ export function countRenderedLines(hunks: { lines: string[] }[]): number {
  * A file is binary when it contains NUL or when decoding and re-encoding does
  * not reproduce the bytes; replacement characters must never be shown as if
  * they were the file.
- *
- * @param bytes - raw file bytes.
- * @returns the decode result.
  */
 export function decodeFileContent(bytes: Uint8Array): { binary: true } | { binary: false, text: string } {
   const buffer = Buffer.from(bytes)

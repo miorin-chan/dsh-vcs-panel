@@ -60,7 +60,6 @@ export interface BranchDialogProps {
  * Render the open branch dialog.
  * The request action id is one of the operations the menu confirms here; `push`
  * runs directly from the menu and never reaches this dialog.
- * @param props - dialog state and callbacks.
  */
 export function BranchDialog({
   request, error, busy, blocked = false, branches, loadBranches, onClearError, onCancel, onConfirm, t,

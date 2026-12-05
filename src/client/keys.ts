@@ -97,8 +97,6 @@ export interface KeyEventLike {
  * on layouts where the right Alt key composes characters (German, French);
  * the character it produces is what the user asked for, so it still counts as
  * unmodified.
- * @param event - the key event.
- * @returns true when the key has no command modifier.
  */
 export function unmodified(event: KeyEventLike): boolean {
   if (event.ctrlKey === true || event.metaKey === true) return false
@@ -119,21 +117,13 @@ export function anchorMenuPoint(
   return { clientX: rect.left + 12, clientY: rect.bottom ?? (rect.top + rect.height) }
 }
 
-/**
- * The direction a key event asks for, or null when it asks for none.
- * @param event - the key event fields that matter.
- * @returns the direction, or null.
- */
+/** The direction a key event asks for, or null when it asks for none. */
 export function movement(event: KeyEventLike): string | null {
   if (!unmodified(event)) return null
   return DIRECTIONS.get(event.key) ?? null
 }
 
-/**
- * The row step a key event asks for: 1 forward, -1 backward, 0 none.
- * @param event - the key event.
- * @returns the step.
- */
+/** The row step a key event asks for: 1 forward, -1 backward, 0 none. */
 export function rowStep(event: KeyEventLike): number {
   if (!unmodified(event)) return 0
   if (event.key === ROW_NEXT) return 1
@@ -144,8 +134,6 @@ export function rowStep(event: KeyEventLike): number {
 /**
  * Whether a key event originated in a form control or editable element whose
  * keys belong to text or option input rather than panel navigation.
- * @param target - `event.target`.
- * @returns true when panel keys must leave the event alone.
  */
 export function isEditableTarget(target: unknown): boolean {
   const element = elementOf(target)
@@ -157,10 +145,6 @@ export function isEditableTarget(target: unknown): boolean {
 /**
  * Walk `node` and its `parentElement` ancestors until `stop` (exclusive)
  * looking for the nearest node satisfying `predicate`.
- * @param node - starting element.
- * @param stop - ancestor boundary (not visited), or null.
- * @param predicate - match test.
- * @returns the matching ancestor, or null.
  */
 export function findAncestor(
   node: unknown,
@@ -176,12 +160,7 @@ export function findAncestor(
   return null
 }
 
-/**
- * Whether an element carries CSS class `token` (safe on DOM and test stubs).
- * @param element - candidate element.
- * @param token - class name.
- * @returns true when present.
- */
+/** Whether an element carries CSS class `token` (safe on DOM and test stubs). */
 export function hasClass(element: unknown, token: string): boolean {
   const node = elementOf(element)
   return node?.classList?.contains?.(token) === true
@@ -190,10 +169,6 @@ export function hasClass(element: unknown, token: string): boolean {
 /**
  * Whether an element carries attribute `name` (optionally matching `value`).
  * Supports both real DOM Elements and `FakeElement` in tests.
- * @param element - candidate element.
- * @param name - attribute name.
- * @param value - expected value when provided.
- * @returns true when present (and equal to `value`, if given).
  */
 export function hasAttr(element: unknown, name: string, value?: string): boolean {
   const node = elementOf(element)
@@ -213,9 +188,6 @@ export function hasAttr(element: unknown, name: string, value?: string): boolean
 /**
  * Which keyboard navigation zone (`'timeline'` or `'tree'`) contains
  * `element`, stopping before `stop`.
- * @param element - target or focused element.
- * @param stop - panel root boundary.
- * @returns the owning navigation zone.
  */
 export function zoneOf(element: unknown, stop: unknown = null): 'timeline' | 'tree' | null {
   const found = findAncestor(element, stop, node => (
@@ -233,9 +205,6 @@ export function zoneOf(element: unknown, stop: unknown = null): 'timeline' | 'tr
 /**
  * Whether `element` is (or sits inside) a cursor stop: a timeline row,
  * a change-tree row, or a diff hunk header.
- * @param element - candidate element.
- * @param stop - panel root boundary.
- * @returns true for navigation stops.
  */
 export function isNavigationStop(element: unknown, stop: unknown = null): boolean {
   return findAncestor(element, stop, node => (
@@ -245,11 +214,7 @@ export function isNavigationStop(element: unknown, stop: unknown = null): boolea
   )) !== null
 }
 
-/**
- * Whether this element is a panel overlay, which owns its keyboard behavior.
- * @param node - candidate element.
- * @returns true for a dialog layer or a menu.
- */
+/** Whether this element is a panel overlay, which owns its keyboard behavior. */
 function isOverlay(node: ElementLike): boolean {
   return hasClass(node, 'vcs-dialog-layer') || hasAttr(node, 'role', 'menu')
 }
@@ -259,12 +224,7 @@ export function isOverlayTarget(element: unknown, stop: unknown = null): boolean
   return findAncestor(element, stop, isOverlay) !== null
 }
 
-/**
- * Whether `element` lives inside a dialog, floating menu, or menu trigger.
- * @param element - candidate element.
- * @param stop - panel root boundary.
- * @returns true for overlay/menu controls.
- */
+/** Whether `element` lives inside a dialog, floating menu, or menu trigger. */
 export function isOverlayOrMenuTarget(element: unknown, stop: unknown = null): boolean {
   return findAncestor(element, stop, node => (
     isOverlay(node) || hasAttr(node, 'aria-haspopup', 'menu')
@@ -275,9 +235,6 @@ export function isOverlayOrMenuTarget(element: unknown, stop: unknown = null): b
  * Whether `element` is (or sits inside) a discrete action button inside the
  * panel (such as sync, refresh, split/wrap/fold toggles, SHA copy, parent
  * commit jump, load more, or retry) rather than a navigation row or menu.
- * @param element - candidate element.
- * @param stop - panel root boundary.
- * @returns true for discrete action buttons.
  */
 export function isDiscreteActionButton(element: unknown, stop: unknown = null): boolean {
   const button = findAncestor(element, stop, node => (
@@ -291,9 +248,6 @@ export function isDiscreteActionButton(element: unknown, stop: unknown = null): 
  * Whether the panel can claim keyboard focus for its active navigation stop
  * when becoming visible or when the browser/app window regains focus, without
  * stealing focus from an external input, modal dialog, or another pane.
- * @param active - current `document.activeElement`.
- * @param root - the panel's `.vcs-root` element.
- * @returns true when claiming focus for VCS navigation is safe.
  */
 export function canClaimFocusFrom(active: unknown, root: unknown): boolean {
   const rootNode = elementOf(root)

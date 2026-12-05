@@ -70,12 +70,6 @@ function remoteMissing(): VcsError {
  * The short name is ambiguous when a remote name contains slashes, so the
  * configured remotes are matched longest-first and the exact tracking ref must
  * be a real ref, not the symbolic `<remote>/HEAD`.
- *
- * @param git - command runner.
- * @param root - repository root.
- * @param ref - the `remote/branch` short ref, validated by the route.
- * @param signal - cancellation.
- * @returns the split ref.
  */
 async function resolveRemoteBranch(
   git: GitRunner,
@@ -108,13 +102,7 @@ async function resolveRemoteBranch(
   return { remote, branch, full, name: ref }
 }
 
-/**
- * Classify a failed branch command into one stable error.
- * @param stderr - the command's stderr tail.
- * @param fallback - message for an unclassified failure.
- * @param context - whether the command was a delete.
- * @returns the route error.
- */
+/** Classify a failed branch command into one stable error. */
 function branchFailure(stderr: string, fallback: string, { deletion = false }: { deletion?: boolean } = {}): VcsError {
   if (deletion && /not fully merged/iu.test(stderr)) {
     return new VcsError(
@@ -430,14 +418,7 @@ async function pushGitBranch(
   }
 }
 
-/**
- * Dispatch one validated local or remote branch action.
- * @param git - command runner.
- * @param root - repository root.
- * @param request - validated request.
- * @param signal - cancellation.
- * @returns the action outcome.
- */
+/** Dispatch one validated local or remote branch action. */
 export function runGitBranchOp(
   git: GitRunner,
   root: string,

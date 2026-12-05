@@ -29,10 +29,7 @@ export interface TagDialogProps {
   locale?: string
 }
 
-/**
- * Render the open tag dialog.
- * @param props - dialog, remote-list, and action state.
- */
+/** Render the open tag dialog. */
 export function TagDialog({ request, error, busy, blocked = false, remotes, onCancel, onConfirm, t, locale }: TagDialogProps) {
   const [remote, setRemote] = useState('')
   const remoteRef = useRef<HTMLSelectElement | null>(null)

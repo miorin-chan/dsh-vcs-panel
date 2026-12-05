@@ -20,15 +20,7 @@ const COLUMN_PAGE = 300
 const CONCURRENCY = 4
 const IDLE: ColumnHistory = Object.freeze({ status: 'idle', commits: [] })
 
-/**
- * Read the history of each listed repository while active.
- * @param api - the Session's API.
- * @param paths - repositories in column order.
- * @param active - whether the layout is tiled.
- * @param reloadKey - changes when histories should be read again.
- * @param paused - retain the visible history while a manual snapshot finishes.
- * @returns the reads by repository.
- */
+/** Read the history of each listed repository while active. */
 export function useTileHistories(
   api: Api, paths: readonly string[], active: boolean, reloadKey: string, paused: boolean, fetchUpdates: ReadonlyMap<string, number>,
 ): ReadonlyMap<string, ColumnHistory> {

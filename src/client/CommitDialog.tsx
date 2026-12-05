@@ -62,10 +62,7 @@ export interface CommitDialogProps {
   t: Translate
 }
 
-/**
- * Render the open commit dialog.
- * @param props - dialog state and callbacks.
- */
+/** Render the open commit dialog. */
 export function CommitDialog({ request, error, busy, blocked = false, onCancel, onConfirm, t }: CommitDialogProps) {
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')

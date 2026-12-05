@@ -135,20 +135,12 @@ const ROW_KEY = /^(?:staged|unstaged|merged|merged-dir|commit|stash|stash-dir|st
 /**
  * The key of one tree row: a group key, a directory path without a trailing
  * slash, or a file path.
- * @param group - the row's group id.
- * @param path - the path inside that group.
- * @returns the row key.
  */
 export function dirKey(group: string, path: string): string {
   return `${group}|${path.replace(/\/+$/, '')}`
 }
 
-/**
- * The key of one file row, which is also its comparison's section key.
- * @param group - the row's group id.
- * @param path - the file path.
- * @returns the file row key.
- */
+/** The key of one file row, which is also its comparison's section key. */
 export function sectionKey(group: string, path: string): string {
   return `${group}|${path}`
 }
@@ -156,8 +148,6 @@ export function sectionKey(group: string, path: string): string {
 /**
  * Whether a persisted key still addresses a row of this model. Older sessions
  * keyed untracked files by an `untracked|` group, which no longer exists.
- * @param key - candidate key.
- * @returns true for a current row key.
  */
 export function isRowKey(key: unknown): boolean {
   return typeof key === 'string' && ROW_KEY.test(key)
@@ -166,8 +156,6 @@ export function isRowKey(key: unknown): boolean {
 /**
  * The DOM id of the content one row expands and collapses. `aria-controls`
  * points at it, so it must be unique per row and free of spaces.
- * @param key - the row key.
- * @returns the element id.
  */
 export function rowBodyId(key: string): string {
   return `vcs-body-${encodeURIComponent(key)}`
@@ -177,8 +165,6 @@ export function rowBodyId(key: string): string {
  * File count and line counts one group row states. The file count includes
  * untracked files and directories; the line counts only add entries the Host
  * measured.
- * @param entries - the group's file entries.
- * @returns the summary.
  */
 export function summarizeEntries(entries: readonly FileEntry[]): EntrySummary {
   let added = 0
@@ -216,13 +202,7 @@ function childDir(node: DirNode, name: string, path: string, loadable = false): 
   return created
 }
 
-/**
- * Insert one entry below a directory node, relative to that node's path.
- * @param node - parent directory node.
- * @param segments - remaining path segments.
- * @param entry - file or directory entry.
- * @param path - full path accumulated so far.
- */
+/** Insert one entry below a directory node, relative to that node's path. */
 function insertAt(node: DirNode, segments: readonly string[], entry: FileEntry, path: string, stash = false): void {
   let parent = path
   for (let index = 0; index < segments.length - 1; index += 1) {
@@ -248,13 +228,7 @@ function segmentsOf(path: string): string[] {
   return path.replace(/\/+$/, '').split('/').filter(segment => segment !== '')
 }
 
-/**
- * Build the tree for one group.
- * @param group - the group id.
- * @param entries - status entries for this group.
- * @param state - expansion state.
- * @returns the root directory node.
- */
+/** Build the tree for one group. */
 function buildTree(group: string, entries: readonly FileEntry[], state: TreeState): DirNode {
   const root = makeDir('', '', false)
   for (const entry of entries) {
@@ -296,8 +270,6 @@ function buildTree(group: string, entries: readonly FileEntry[], state: TreeStat
  * The entries a directory row stands for when it is staged as a whole: an
  * untracked directory Git reported whole is one entry, and any other directory
  * collects the entries below it.
- * @param node - the directory node.
- * @returns the entries below the node.
  */
 function entriesBelow(node: DirNode): FileEntry[] {
   if (node.loadable) {
@@ -311,8 +283,6 @@ function entriesBelow(node: DirNode): FileEntry[] {
  * The visible row of one directory, compressing a chain of single-child
  * directories into one row. A directory whose children are not loaded (Git
  * reported it whole) never compresses: its contents are unknown.
- * @param child - the directory node.
- * @returns the row's node and display name.
  */
 function chainOf(child: DirNode): { node: DirNode; name: string } {
   let node = child
@@ -326,14 +296,7 @@ function chainOf(child: DirNode): { node: DirNode; name: string } {
   return { node, name: names.join('/') }
 }
 
-/**
- * Flatten a directory node into visible rows.
- * @param node - directory node to walk.
- * @param depth - indentation depth of the node's children.
- * @param group - the group id.
- * @param state - expansion state.
- * @param rows - destination list.
- */
+/** Flatten a directory node into visible rows. */
 function flatten(node: DirNode, depth: number, group: string, state: TreeState, rows: TreeRow[]): void {
   const children = [...node.children.values()].sort(compareNodes)
   for (const child of children) {
@@ -401,14 +364,7 @@ function groupRow(
   }
 }
 
-/**
- * Flat, visible rows for one group.
- * @param group - the group id.
- * @param entries - the group's file entries.
- * @param [state] - expansion and loading data.
- * @param [options] - whether the group draws a group row.
- * @returns rows in display order.
- */
+/** Flat, visible rows for one group. */
 export function buildRows(
   group: string,
   entries: readonly FileEntry[],
@@ -422,12 +378,7 @@ export function buildRows(
   return rows
 }
 
-/**
- * Flat, visible rows of one node across all its groups.
- * @param groups - the node's groups.
- * @param [state] - expansion and loading data.
- * @returns rows in display order.
- */
+/** Flat, visible rows of one node across all its groups. */
 export function buildNodeRows(groups: readonly RowGroup[], state: TreeState = {}): TreeRow[] {
   const rows: TreeRow[] = []
   for (const group of groups) {

@@ -55,11 +55,7 @@ export interface GraphProps {
   highlightStash?: boolean
 }
 
-/**
- * Timeline lane graph.
- * @param props - graph state and viewport geometry.
- * @returns Overlay SVG, or null when hidden.
- */
+/** Timeline lane graph. */
 export function Graph({
   rowCount,
   layout,
@@ -225,13 +221,7 @@ export function Graph({
   )
 }
 
-/**
- * Build the quadratic merge-edge `d` attribute: start → control → end.
- *
- * @param link The merge edge.
- * @param rowHeight Pixel height of one row unit.
- * @returns `d` attribute.
- */
+/** Build the quadratic merge-edge `d` attribute: start → control → end. */
 function linkPathD(link: Pick<GraphLink, 'start' | 'control' | 'end'>, rowHeight: number): string {
   const startX = link.start.x
   const startY = link.start.y * rowHeight

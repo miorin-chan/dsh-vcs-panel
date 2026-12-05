@@ -40,11 +40,7 @@ function failureOf(error: unknown): CrashFailure | null {
     : null
 }
 
-/**
- * The one-line description of a caught error.
- * @param error - the caught value.
- * @returns `Name: message`, or a stringified value.
- */
+/** The one-line description of a caught error. */
 export function describeCrash(error: unknown): string {
   if (error === null || error === undefined) return 'Unknown error'
   if (typeof error === 'string') return error
@@ -65,12 +61,6 @@ function limit(value: unknown): string {
  *
  * Writing is best-effort: an unavailable or full `sessionStorage` costs only
  * the diagnostic, never the fallback surface.
- *
- * @param storage - a `sessionStorage`-compatible store.
- * @param error - the caught error.
- * @param info - React's error info.
- * @param now - epoch milliseconds, for tests.
- * @returns the record.
  */
 export function recordCrash(
   storage: Storage | undefined,

@@ -168,10 +168,6 @@ const repoKey = (path: string) => `repo:${path}`
  * read belongs to the operation, so a row's icon keeps turning until the line it
  * showed is replaced and the counts it settled are back. A failed or skipped fetch
  * triggers no reread, so its spinner stops right when the write finishes.
- * @param writes - each repository's write in flight.
- * @param data - the overview so far.
- * @param fetchUpdates - per-repository revision bumped on successful fetch.
- * @returns the repositories to draw as syncing.
  */
 export function useSyncing(
   writes: ReadonlyMap<string, RepoWrite>,

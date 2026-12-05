@@ -73,9 +73,6 @@ export interface ComparisonBase {
  * Untracked files and directories join the unstaged group: the group answers
  * whether the change enters the next commit, and the answer is the same. Their
  * `untracked` flag marks them as untracked, not their group.
- *
- * @param status - the working-tree answer.
- * @returns the non-empty groups.
  */
 export function worktreeGroups(status: WorktreeStatus | null): FileGroup[] {
   const untracked = status?.groups?.untracked ?? []
@@ -130,11 +127,7 @@ export function diffTargets(group: string, entry: FileEntry, rev: string | null)
   })
 }
 
-/**
- * File groups of one commit.
- * @param commit - the commit detail.
- * @returns one group, or none.
- */
+/** File groups of one commit. */
 export function revisionGroups(kind: 'commit' | 'stash', files: readonly FileEntry[]): FileGroup[] {
   return files.length === 0 ? [] : [{ id: kind, entries: files, header: false }]
 }
@@ -143,10 +136,6 @@ export function revisionGroups(kind: 'commit' | 'stash', files: readonly FileEnt
  * The comparison one file asks `vcs.diff` for. The scope comes from the file,
  * not from its group: an untracked file compares its whole content against the
  * index even though its row sits in the unstaged group.
- * @param group - the file's group.
- * @param entry - the file.
- * @param rev - the commit, for the commit group.
- * @returns the target.
  */
 export function diffTarget(group: string, entry: FileEntry, rev: string | null): DiffTarget {
   const scope = group === 'stash' ? (entry.untracked === true ? 'stash-untracked' : 'stash')
@@ -157,12 +146,7 @@ export function diffTarget(group: string, entry: FileEntry, rev: string | null):
   return target
 }
 
-/**
- * The file sections one row list renders, in row order.
- * @param rows - the visible rows.
- * @param rev - the commit for the commit group.
- * @returns the sections.
- */
+/** The file sections one row list renders, in row order. */
 export function sectionsFromRows(rows: readonly TreeRow[], rev: string | null): Section[] {
   const sections: Section[] = []
   for (const row of rows) {
@@ -184,11 +168,6 @@ export function sectionsFromRows(rows: readonly TreeRow[], rev: string | null): 
  * The expand action's folding budget is computed from this order, so collapsing or
  * expanding a directory does not change which other files start folded.
  * Untracked directories contribute only the children already loaded.
- *
- * @param groups - the node's groups.
- * @param dirChildren - loaded untracked children by directory key.
- * @param rev - the commit for the commit group.
- * @returns the sections.
  */
 export function streamSections(
   groups: readonly FileGroup[],
@@ -200,11 +179,7 @@ export function streamSections(
   return sectionsFromRows(buildNodeRows(groups, { dirChildren, dirs, collapsed: {} }), rev)
 }
 
-/**
- * Changed lines one file states, or 0 when unknown (untracked files, binaries).
- * @param entry - the file.
- * @returns added plus deleted lines.
- */
+/** Changed lines one file states, or 0 when unknown (untracked files, binaries). */
 export function changedLines(entry: FileEntry): number {
   if (entry?.binary === true) return 0
   const added = typeof entry?.added === 'number' ? entry.added : 0
@@ -221,9 +196,6 @@ export function changedLines(entry: FileEntry): number {
  * {@link STREAM_BUDGET}; the rest stay folded so one large node cannot render
  * an unbounded page. Changed lines stand in for rendered lines, which also
  * include a few lines of context.
- *
- * @param sections - sections in full expansion order.
- * @returns folded section keys with their reason.
  */
 export function budgetFolds(sections: readonly Section[]): Map<string, FoldReason> {
   const folds = new Map<string, FoldReason>()
@@ -246,9 +218,6 @@ export function budgetFolds(sections: readonly Section[]): Map<string, FoldReaso
 /**
  * Whether one file is folded. A file opens only when the user asked for it:
  * the tree is a file list until then.
- * @param key - the file row key.
- * @param folds - the user's fold choices.
- * @returns true when folded.
  */
 export function isFolded(key: string, folds: Record<string, boolean>): boolean {
   return folds?.[key] !== false
@@ -257,19 +226,12 @@ export function isFolded(key: string, folds: Record<string, boolean>): boolean {
 /**
  * Whether any file of the node is currently unfolded, which decides whether
  * the toolbar button collapses or expands.
- * @param sections - every file section of the node.
- * @param folds - the user's fold choices.
- * @returns true when at least one file is unfolded.
  */
 export function hasUnfoldedFile(sections: readonly { key: string }[], folds: Record<string, boolean>): boolean {
   return sections.some(section => !isFolded(section.key, folds))
 }
 
-/**
- * The fold choices that collapse every file of the node.
- * @param sections - every file section of the node.
- * @returns one fold choice per file.
- */
+/** The fold choices that collapse every file of the node. */
 export function allFileFolds(sections: readonly { key: string }[]): Record<string, boolean> {
   const folds: Record<string, boolean> = {}
   for (const section of sections) folds[section.key] = true
@@ -279,9 +241,6 @@ export function allFileFolds(sections: readonly { key: string }[]): Record<strin
 /**
  * The fold choices that expand every file the folding budget allows. Files in
  * the budget stay folded and keep their localized reason.
- * @param sections - every file section of the node.
- * @param budget - from {@link budgetFolds}.
- * @returns one fold choice per file.
  */
 export function expandedFileFolds(
   sections: readonly { key: string }[],
@@ -292,12 +251,7 @@ export function expandedFileFolds(
   return folds
 }
 
-/**
- * The comparison a commit row states in its toolbar.
- * @param commit - the commit node or detail.
- * @param capabilities - the backend's capability object.
- * @returns the comparison.
- */
+/** The comparison a commit row states in its toolbar. */
 export function comparisonBase(
   commit: { parents?: readonly string[] } | null,
   capabilities: { changeId?: boolean } | null,
@@ -314,8 +268,6 @@ export function comparisonBase(
 /**
  * Placeholder height for a file whose comparison has not loaded, so the
  * tree's scroll height is close to its final height from the start.
- * @param entry - the file.
- * @returns the estimated body height in CSS pixels.
  */
 export function estimateHeight(entry: FileEntry): number {
   if (entry?.binary === true) return 56
@@ -329,9 +281,6 @@ export function estimateHeight(entry: FileEntry): number {
 /**
  * The row a scroll offset is reading: the last one whose top is at or above
  * the offset.
- * @param tops - row top offsets in row order (ascending).
- * @param offset - the scroll offset.
- * @returns the row index, or -1 without rows.
  */
 export function rowAt(tops: readonly number[], offset: number): number {
   if (tops.length === 0) return -1
@@ -362,11 +311,7 @@ export function rememberLru<K, V>(cache: Map<K, V> | null | undefined, key: K, v
   }
 }
 
-/**
- * What one commit's toolbar says about the work behind it.
- * @param files - the commit's changed files.
- * @returns the summary.
- */
+/** What one commit's toolbar says about the work behind it. */
 export function commitSummary(files: readonly FileEntry[] | null | undefined): {
   count: number
   added: number

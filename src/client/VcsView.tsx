@@ -232,8 +232,6 @@ function omit<TValue>(record: Readonly<Record<string, TValue>>, key: string): Re
  * `attachWorkingCopies` declares only the catalog fields on the checkout rows
  * it attaches, while the panel hands it checkout views that also carry the
  * timeline's `label` and `statusState`; the timeline rows read those.
- * @param rows - commit rows, with any attached checkout rows.
- * @returns the same rows as the timeline rows.
  */
 function viewCommits(rows: readonly CommitNode[]): ViewCommit[] {
   return rows as unknown as ViewCommit[]
@@ -244,18 +242,12 @@ function viewCommits(rows: readonly CommitNode[]): ViewCommit[] {
  *
  * That rule declares only the status count it reads; the view holds the full
  * status answer, absent or present.
- * @param rows - the panel's checkout views.
- * @returns the same rows as default-node choices.
  */
 function viewChoices(rows: readonly ViewWorktree[]): readonly WorktreeChoice[] {
   return rows as unknown as readonly WorktreeChoice[]
 }
 
-/**
- * Decode a JSON value the panel itself serialized.
- * @param text - the serialized value.
- * @returns the decoded value.
- */
+/** Decode a JSON value the panel itself serialized. */
 function parseJson<T>(text: string): T {
   return JSON.parse(text) as T
 }
@@ -302,10 +294,7 @@ type PointerActionRequest = { pointer: PointerView } & (
   | { kind: 'direct'; action: TileDirectAction['action']; restore: () => void }
 )
 
-/**
- * Render the version control panel for one Session.
- * @param props - standard Sidebar tab props plus the active UI locale, visibility, and a one-shot request to land keyboard focus in the panel.
- */
+/** Render the version control panel for one Session. */
 export function VcsView({
   sessionId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, onTitleChange,
 }: VcsViewProps) {
@@ -2150,8 +2139,6 @@ export function VcsView({
    * through a state (Shift steps back), `n` continues, `←`/`→` move along the
    * columns, `Enter` opens the focused pointer in the timeline, and `Esc` first
    * clears the traversal, then leaves the tiled layout.
-   * @param event - the key event at the panel root.
-   * @returns whether the key was handled.
    */
   const handleLayoutKey = (event: ReactKeyboardEvent<HTMLDivElement>): boolean => {
     if (event.metaKey || event.ctrlKey || event.altKey) return false

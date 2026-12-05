@@ -60,11 +60,7 @@ export interface CommitFile extends CommitFileChange {
   binary: boolean
 }
 
-/**
- * Parse `git show -s` output produced with {@link COMMIT_FORMAT}.
- * @param text - the formatted metadata.
- * @returns the commit fields, or undefined when malformed.
- */
+/** Parse `git show -s` output produced with {@link COMMIT_FORMAT}. */
 export function parseCommitMetadata(text: string): CommitMetadata | undefined {
   const fields = text.split(NUL)
   if (fields.length < 8) return undefined
@@ -84,11 +80,7 @@ export function parseCommitMetadata(text: string): CommitMetadata | undefined {
   }
 }
 
-/**
- * The status letter and path of one changed file from `--name-status -z`.
- * @param code - the status code git printed.
- * @returns one letter the view understands.
- */
+/** The status letter and path of one changed file from `--name-status -z`. */
 function statusLetter(code: string): string {
   const letter = code.slice(0, 1)
   // A type change (file to symlink and back) is a modification to the viewer.
@@ -96,11 +88,7 @@ function statusLetter(code: string): string {
   return 'ABCDMRU'.includes(letter) ? letter : 'M'
 }
 
-/**
- * Parse `git diff-tree --name-status -z` output.
- * @param text - NUL-separated records.
- * @returns the changed files.
- */
+/** Parse `git diff-tree --name-status -z` output. */
 export function parseNameStatusZ(text: string): CommitFileChange[] {
   const fields = text.split(NUL)
   const changes: CommitFileChange[] = []
@@ -125,12 +113,7 @@ export function parseNameStatusZ(text: string): CommitFileChange[] {
   return changes
 }
 
-/**
- * Pair name-status rows with numstat counts.
- * @param changes - name-status rows.
- * @param counts - numstat by new path.
- * @returns the changed files with their line counts.
- */
+/** Pair name-status rows with numstat counts. */
 export function mergeCommitFiles(
   changes: CommitFileChange[],
   counts: Map<string, Numstat>,

@@ -150,11 +150,7 @@ export interface Limiter {
   run<T>(task: () => Promise<T>): Promise<T>
 }
 
-/**
- * A limiter that runs at most `size` tasks at once.
- * @param size - concurrent tasks.
- * @returns the limiter.
- */
+/** A limiter that runs at most `size` tasks at once. */
 export function createLimiter(size: number): Limiter {
   let active = 0
   const waiting: Array<() => void> = []
@@ -183,11 +179,7 @@ export async function mapLimited<TItem, TResult>(
   return Promise.all(items.map(item => limiter.run(() => map(item))))
 }
 
-/**
- * Parse `git version` output.
- * @param stdout - for example `git version 2.54.0 (Apple Git-157)`.
- * @returns the release, or null when the text names none.
- */
+/** Parse `git version` output. */
 export function parseGitVersion(stdout: string): GitVersion | null {
   const match = /^git version (\d+)\.(\d+)(?:\.(\d+))?/u.exec(stdout.trim())
   if (match === null) return null
@@ -215,11 +207,7 @@ function seconds(text: string | undefined): number | null {
   return Number(text)
 }
 
-/**
- * Parse the main listing.
- * @param stdout - for-each-ref output in {@link REF_FORMAT}.
- * @returns one record per complete line.
- */
+/** Parse the main listing. */
 export function parseRefRecords(stdout: string): RefRecord[] {
   return stdout.split('\n').flatMap(line => {
     const fields = line.split('\0')
@@ -230,11 +218,7 @@ export function parseRefRecords(stdout: string): RefRecord[] {
   })
 }
 
-/**
- * Parse `%(upstream:track,nobracket)`.
- * @param text - `ahead 1, behind 2`, `gone`, or empty when level.
- * @returns the counts, with `gone` when the upstream ref is missing.
- */
+/** Parse `%(upstream:track,nobracket)`. */
 export function parseTrack(text: string): { ahead: number, behind: number, gone?: true } {
   if (text.trim() === 'gone') return { ahead: 0, behind: 0, gone: true }
   const ahead = /ahead (\d+)/u.exec(text)
@@ -245,8 +229,6 @@ export function parseTrack(text: string): { ahead: number, behind: number, gone?
 /**
  * Count the entries of `git status --porcelain=v2 -z`. A rename or copy record
  * carries its original path as one more NUL-separated field.
- * @param stdout - command output.
- * @returns changed, unmerged, and untracked entries.
  */
 export function countStatusEntries(stdout: string): number {
   const fields = stdout.split('\0')
@@ -267,9 +249,6 @@ export function countStatusEntries(stdout: string): number {
  * Every commit a branch reaches that no remote reaches is joined to the tip by a
  * path of such commits: a published commit on the way would publish its
  * ancestors too. One graph read therefore answers every branch.
- * @param stdout - `rev-list --parents --branches --not --remotes` output.
- * @param tips - full ids to count from.
- * @returns the count for each tip.
  */
 export function unpublishedCounts(stdout: string, tips: readonly string[]): Map<string, number> {
   const parents = new Map<string, string[]>()
@@ -330,13 +309,7 @@ async function read(git: GitRunner, root: string, args: string[], signal: AbortS
   return result.exitCode === 0 ? result.stdout : null
 }
 
-/**
- * Read the installed Git release.
- * @param git - command runner.
- * @param cwd - any directory to run in.
- * @param signal - cancellation.
- * @returns the release, or null when unreadable.
- */
+/** Read the installed Git release. */
 export async function readGitVersion(git: GitRunner, cwd: string, signal: AbortSignal): Promise<GitVersion | null> {
   const stdout = await read(git, cwd, ['version'], signal)
   return stdout === null ? null : parseGitVersion(stdout)
@@ -484,11 +457,7 @@ async function commitSummary(git: GitRunner, root: string, sha: string, signal: 
   return { time: seconds(time), subject: subject.join('\0') }
 }
 
-/**
- * Read one Git repository's overview.
- * @param options - the repository, runner, and shared limits.
- * @returns the overview.
- */
+/** Read one Git repository's overview. */
 export async function readGitOverview(options: GitOverviewOptions): Promise<OverviewRepository> {
   const { ctx, git, root, registered, signal, version } = options
   const statusLimiter = options.statusLimiter ?? createLimiter(4)
@@ -687,12 +656,6 @@ export interface UnlistedRoots {
  * Checkouts are grouped by their backend's common directory; a group whose primary
  * checkout lies outside the session directory, or that shares a common
  * directory with a listed repository, is left out.
- * @param ctx - Host context.
- * @param git - command runner.
- * @param cwd - canonical session directory.
- * @param listed - canonical common directories and roots already listed.
- * @param signal - cancellation.
- * @returns the unlisted roots, primary checkout first per group.
  */
 export async function findUnlistedRepositories(
   ctx: Context,

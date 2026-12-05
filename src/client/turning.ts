@@ -71,8 +71,6 @@ export interface MotionSample {
 /**
  * The segment's end speeds in units of its average speed: the Hermite
  * tangents of the unit curve.
- * @param segment - one stretch.
- * @returns start and end tangent.
  */
 function tangents(segment: Segment): [number, number] {
   const distance = segment.to - segment.from
@@ -85,8 +83,6 @@ function tangents(segment: Segment): [number, number] {
  * The CSS easing that plays a segment. A cubic-bezier with its x controls at
  * one and two thirds keeps time linear, so its y controls are exactly the
  * Hermite curve with the segment's end tangents.
- * @param segment - one stretch.
- * @returns a `cubic-bezier()` timing function.
  */
 export function segmentEasing(segment: Segment): string {
   const [start, end] = tangents(segment)
@@ -94,12 +90,7 @@ export function segmentEasing(segment: Segment): string {
   return `cubic-bezier(0.3333, ${round(start / 3)}, 0.6667, ${round(1 - end / 3)})`
 }
 
-/**
- * Angle and speed partway through a segment.
- * @param segment - one stretch.
- * @param elapsed - milliseconds since it started.
- * @returns degrees and degrees per millisecond.
- */
+/** Angle and speed partway through a segment. */
 export function sampleSegment(segment: Segment, elapsed: number): MotionSample {
   if (elapsed <= 0) return { angle: segment.from, speed: segment.startSpeed }
   if (elapsed >= segment.duration) return { angle: segment.to, speed: segment.endSpeed }
@@ -111,12 +102,7 @@ export function sampleSegment(segment: Segment, elapsed: number): MotionSample {
   return { angle: segment.from + distance * position, speed: slope * distance / segment.duration }
 }
 
-/**
- * Angle and speed of a motion some time after it started.
- * @param motion - the motion being played.
- * @param elapsed - milliseconds since it started.
- * @returns degrees and degrees per millisecond.
- */
+/** Angle and speed of a motion some time after it started. */
 export function motionAt(motion: Motion, elapsed: number): MotionSample {
   if (motion.kind === 'gliding') return sampleSegment(motion.glide, elapsed)
   const { spinUp, period } = motion
@@ -128,9 +114,6 @@ export function motionAt(motion: Motion, elapsed: number): MotionSample {
 /**
  * Start turning from the given angle and speed: speed up to cruising over a
  * quarter turn, then cruise.
- * @param state - where the icon is now.
- * @param period - milliseconds per turn at cruising speed.
- * @returns a turning motion.
  */
 export function startTurning(state: MotionSample, period: number): Motion {
   const { angle, speed } = state
@@ -150,9 +133,6 @@ export function startTurning(state: MotionSample, period: number): Motion {
 /**
  * Stop turning: glide from the given angle and speed to the next rest angle
  * far enough ahead to slow down evenly.
- * @param state - where the icon is now.
- * @param restEvery - degrees between angles where the icon looks as it does at rest.
- * @returns a gliding motion, or null when the icon is already at rest.
  */
 export function stopTurning(state: MotionSample, restEvery: number): Motion | null {
   const { angle, speed } = state

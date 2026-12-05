@@ -53,11 +53,7 @@ type BranchChoice = BranchesAnswer['branches'][number]
 /** Open the shared ref-actions menu for one branch. */
 type BranchActionHandler = (entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null) => void
 
-/**
- * Place one picker menu under its trigger, inside the viewport.
- * @param trigger - the trigger element, when mounted.
- * @returns the fixed position, or null without a trigger.
- */
+/** Place one picker menu under its trigger, inside the viewport. */
 function pickerPosition(trigger: HTMLElement | null | undefined): MenuPosition | null {
   const rect = trigger?.getBoundingClientRect()
   if (rect === undefined) return null
@@ -205,8 +201,6 @@ interface BranchSwitcherProps {
  * and End move between the header range switch and branch items, and the
  * checked-out branch is marked. Right-click and Shift+F10 hand the branch to
  * `onOpenActions`.
- *
- * @param props - branch facts and menu state.
  */
 function BranchSwitcher({
   branch, branchText, branches, branchesStatus, branchesError, branchesTruncated,
@@ -691,7 +685,6 @@ function WorktreePicker({
  * of the commit actions. `twoColumns` is the user's layout preference and
  * `twoColumnsFit` whether the panel is wide enough to honor it; the toggle
  * keeps showing the preference and its tooltip says when the width overrides it.
- * @param props - panel header state.
  */
 export interface TopBarProps {
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
@@ -976,7 +969,6 @@ interface ProgressLineProps {
  * The thin sweep along the header's bottom edge. It stays mounted, so it
  * fades out from wherever its fade-in had got to instead of vanishing
  * mid-sweep; the sweep itself only runs while busy and during the fade.
- * @param props - whether work is running and what to announce.
  */
 function ProgressLine({ busy, label }: ProgressLineProps) {
   // Set once work starts; cleared when the fade-out after it has finished.

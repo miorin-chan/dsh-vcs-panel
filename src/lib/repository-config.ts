@@ -50,9 +50,6 @@ function isRelativePaths(items: readonly unknown[]): items is readonly string[] 
  * repository by session-relative path and the backend that should read it.
  * `"."` addresses the session root. Duplicate paths are rejected so one
  * repository never has two answers.
- *
- * @param value - the raw `backends` value.
- * @returns the accepted preferences.
  */
 function readBackends(value: unknown): BackendPreference[] {
   if (value === undefined) return []

@@ -113,9 +113,6 @@ export function rowOf(rowIndex: ReadonlyMap<string, number>, node: string | null
 /**
  * Choose the repository a Session opens by default: the persisted choice when
  * still listed, else the enclosing repository, else the first listed.
- * @param repositories - discovered list.
- * @param [preferredPath] - previously chosen repository path.
- * @returns the chosen entry, or null.
  */
 export function pickRepository<T extends RepositoryEntry>(
   repositories: readonly T[],
@@ -131,8 +128,6 @@ export function pickRepository<T extends RepositoryEntry>(
 /**
  * What the working-tree row and header say about the uncommitted changes.
  * Use the Host's untracked line total, which also covers files in collapsed directories.
- * @param status - the working-tree answer.
- * @returns the summary.
  */
 export function worktreeSummary(status: WorktreeStatus | null | undefined): WorktreeSummary {
   let added = 0

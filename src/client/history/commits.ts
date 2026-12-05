@@ -38,9 +38,6 @@ export interface Reachability {
  * after the first blank line; a message without one has no body. Blank lines
  * that open the body and trailing whitespace are dropped, indentation inside
  * the body is kept.
- *
- * @param message - the full message (`%B`).
- * @returns the body, or '' when the message is only a subject.
  */
 export function messageBody(message: unknown): string {
   if (typeof message !== 'string') return ''
@@ -55,8 +52,6 @@ export function messageBody(message: unknown): string {
 /**
  * Whether the loaded commits name more than one author; with a single author
  * the per-row author column repeats one name and is left out.
- * @param commits - loaded commit rows.
- * @returns true when at least two authors appear.
  */
 export function hasSeveralAuthors(commits: readonly { readonly author?: string }[]): boolean {
   const first = commits[0]?.author
@@ -68,8 +63,6 @@ export function hasSeveralAuthors(commits: readonly { readonly author?: string }
  *
  * Map each checked workspace to its commit too, so its selection survives a
  * working-copy rewrite. Multiple workspaces can point to the same row.
- * @param commits - loaded commit rows in list order.
- * @returns commit id or working-copy token to row index.
  */
 export function indexCommits(commits: readonly CommitRow[]): Map<string, number> {
   const index = new Map(commits.map((commit, position) => [commit.sha, position]))
@@ -83,9 +76,6 @@ export function indexCommits(commits: readonly CommitRow[]): Map<string, number>
  * Walk parent links from `head` across loaded commits.
  * `complete` is true when `head` is loaded and every encountered parent is also
  * present in `commits`, meaning no unloaded history can hide an ancestor link.
- * @param commits - loaded commit rows.
- * @param head - the commit id HEAD points to.
- * @returns reachable commit ids and completeness.
  */
 export function reachableCommits(commits: readonly CommitRow[], head: string | null): Reachability {
   const reachable = new Set<string>()
@@ -116,12 +106,6 @@ export function reachableCommits(commits: readonly CommitRow[], head: string | n
 /**
  * Classify whether one commit is an ancestor of `head`, strictly off the current
  * branch, or uncertain due to an incomplete history frontier.
- * @param commits - loaded commits in topo order.
- * @param commitIndex - sha-to-index map.
- * @param head - the HEAD commit id.
- * @param sha - candidate commit id.
- * @param [reachability] - precomputed reachability from `head`.
- * @returns the commit's relation to `HEAD`.
  */
 export function commitBranchRelation(
   commits: readonly CommitRow[],

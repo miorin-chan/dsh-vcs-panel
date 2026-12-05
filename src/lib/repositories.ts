@@ -126,13 +126,7 @@ interface RepositoryScan {
 /** The path lists a save validates before it writes them. */
 const CONFIG_PATH_KEYS = ['scanDirectories', 'repositories'] as const
 
-/**
- * Canonicalize a path through the filesystem capability.
- * @param ctx - plugin context.
- * @param path - absolute path.
- * @param signal - cancellation.
- * @returns the real path, or undefined.
- */
+/** Canonicalize a path through the filesystem capability. */
 async function canonicalPath(ctx: Context, path: string, signal: AbortSignal): Promise<string | undefined> {
   const target = await resolveTarget(ctx.fs, path, signal)
   return target === undefined ? undefined : ctx.fs.processPath(target)
@@ -141,21 +135,13 @@ async function canonicalPath(ctx: Context, path: string, signal: AbortSignal): P
 /**
  * The preference key for one repository: `"."` at the session root, otherwise
  * the session-relative path with `/` separators.
- * @param canonicalCwd - canonical session working directory.
- * @param path - canonical repository root.
- * @returns the key the configuration uses.
  */
 function backendKey(canonicalCwd: string, path: string): string {
   const name = relative(canonicalCwd, path)
   return name === '' ? '.' : name.split(sep).join('/')
 }
 
-/**
- * Look up the backend configured for a repository path.
- * @param backends - configured choices.
- * @param canonicalCwd - canonical session working directory.
- * @returns the lookup.
- */
+/** Look up the backend configured for a repository path. */
 function backendPreferences(
   backends: readonly BackendPreference[],
   canonicalCwd: string,
@@ -164,13 +150,7 @@ function backendPreferences(
   return path => choices.get(backendKey(canonicalCwd, path))
 }
 
-/**
- * Which registered backend marks this directory as a repository root.
- * @param ctx - plugin context.
- * @param directory - absolute directory.
- * @param signal - cancellation.
- * @returns every present backend, in precedence order.
- */
+/** Which registered backend marks this directory as a repository root. */
 export async function markersAt(ctx: Context, directory: string, signal: AbortSignal): Promise<string[]> {
   const available: string[] = []
   for (const marker of VCS_MARKERS) {
@@ -186,25 +166,13 @@ export async function markersAt(ctx: Context, directory: string, signal: AbortSi
   return available
 }
 
-/**
- * The configured backend when its marker is present, else marker precedence.
- * @param available - present backends, most specific first.
- * @param preferred - configured backend, if any.
- * @returns the effective backend.
- */
+/** The configured backend when its marker is present, else marker precedence. */
 function effectiveBackend(available: readonly string[], preferred: string | undefined): string | undefined {
   if (available.length === 0) return undefined
   return preferred !== undefined && available.includes(preferred) ? preferred : available[0]
 }
 
-/**
- * The nearest enclosing repository root, walking up from the working directory.
- * @param ctx - plugin context.
- * @param canonicalCwd - canonical working directory.
- * @param signal - cancellation.
- * @param prefer - backend preference lookup.
- * @returns the root and backends.
- */
+/** The nearest enclosing repository root, walking up from the working directory. */
 async function enclosingRepository(
   ctx: Context,
   canonicalCwd: string,
@@ -231,11 +199,6 @@ async function enclosingRepository(
  * Locate the nearest repository enclosing a working directory, without scanning
  * child directories. Returns `null` when the directory is outside any
  * repository or cannot be resolved.
- *
- * @param ctx - plugin context with the filesystem capability.
- * @param cwd - absolute session working directory.
- * @param signal - cancellation.
- * @returns the enclosing root and backends, or null.
  */
 export async function findEnclosingRepository(ctx: Context, cwd: string, signal: AbortSignal): Promise<EnclosingRepository | null> {
   const cwdTarget = await resolveTarget(ctx.fs, cwd, signal)

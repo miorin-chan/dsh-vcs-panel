@@ -33,11 +33,6 @@ export async function canonicalDirectory(
 /**
  * Resolve one repository-relative path, requiring its canonical target to sit
  * inside the canonical repository root.
- * @param ctx - plugin context with the filesystem capability.
- * @param root - canonical repository root.
- * @param rel - validated repository-relative path.
- * @param signal - cancellation.
- * @returns the resolved target.
  */
 export async function containPath(
   ctx: Context,

@@ -27,8 +27,6 @@ export interface StageFile {
 /**
  * Whether Git can stage or unstage this entry from the panel. A conflict is
  * resolved elsewhere.
- * @param entry - a status entry.
- * @returns true for an entry the panel may write.
  */
 export function isStageable(entry: FileEntry): boolean {
   return entry.untracked === true || (entry.status !== 'U' && entry.conflict !== true)
@@ -48,13 +46,7 @@ function sideOf(group: string, entry: FileEntry, direction: StageDirection): Fil
   return entry.sources?.[side]
 }
 
-/**
- * The files a group or folder row writes in one direction.
- * @param group - `staged`, `unstaged`, or `merged`.
- * @param entries - the entries below the row.
- * @param direction - {@link STAGE} or {@link UNSTAGE}.
- * @returns the files, empty when nothing applies.
- */
+/** The files a group or folder row writes in one direction. */
 export function stageFiles(group: string, entries: readonly FileEntry[], direction: StageDirection): StageFile[] {
   return entries.flatMap(entry => {
     const source = sideOf(group, entry, direction)
@@ -65,8 +57,6 @@ export function stageFiles(group: string, entries: readonly FileEntry[], directi
 /**
  * The tri-state mark of a merged folder: checked when every stageable file is
  * fully staged, unchecked when none has staged changes, mixed otherwise.
- * @param entries - merged entries below the folder.
- * @returns the mark.
  */
 export function mergedStageState(entries: readonly FileEntry[]): boolean | 'mixed' {
   const stageable = entries.filter(isStageable)
@@ -79,8 +69,6 @@ export function mergedStageState(entries: readonly FileEntry[]): boolean | 'mixe
 /**
  * The row key a staged folder or group lands on in the other group, so the
  * reading position can follow it after a refresh.
- * @param key - a `staged|` or `unstaged|` row key.
- * @returns the counterpart key, if the key has one.
  */
 export function counterpartKey(key: string): string | undefined {
   const bar = key.indexOf('|')

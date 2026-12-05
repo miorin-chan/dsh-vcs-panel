@@ -183,13 +183,7 @@ function rotation(angle: number): { transform: string } {
   return { transform: `rotate(${angle}deg)` }
 }
 
-/**
- * Play a motion from `start` on the element's timeline.
- * @param element - the turning wrapper.
- * @param motion - the stretches to play.
- * @param start - timeline time the motion starts at.
- * @returns the running animations.
- */
+/** Play a motion from `start` on the element's timeline. */
 function playMotion(element: HTMLSpanElement, motion: Motion, start: number): Animation[] {
   const animations: Animation[] = []
   if (motion.kind === 'gliding') {
@@ -476,7 +470,6 @@ export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all:
  * than `disabled`), so keyboard focus is not dropped mid-sync, the reason
  * it is unavailable remains readable, and right-click / `Shift+F10` can open
  * its context menu for fetch, pull, pull-rebase, or push.
- * @param props - branch facts and sync state.
  */
 export function SyncButton(props: SyncButtonProps) {
   const { ahead, behind, syncing, busyLabel, blocked, onSync, onMenu, className, tabIndex, t, locale } = props

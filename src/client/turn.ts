@@ -79,22 +79,14 @@ function eventOf(match: { readonly event: unknown }): TurnChangesEvent {
   return match.event as TurnChangesEvent
 }
 
-/**
- * Whether an event data value names a top-level turn.
- * @param value - decoded event data.
- * @returns true for a positive safe integer `turn`.
- */
+/** Whether an event data value names a top-level turn. */
 function isTurnRecord(value: unknown): boolean {
   if (value === null || typeof value !== 'object') return false
   const turn = (value as { turn?: unknown }).turn
   return typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 1
 }
 
-/**
- * Parse a tool call's raw argument JSON into an object.
- * @param raw - arguments exactly as the model produced them.
- * @returns the argument object, or null when it is not one.
- */
+/** Parse a tool call's raw argument JSON into an object. */
 function argumentObject(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== 'string') return null
   let value: unknown
@@ -113,10 +105,6 @@ function argumentObject(raw: unknown): Record<string, unknown> | null {
  * `present`, shell commands, and workflow control carry no such claim. The
  * argument checks mirror the execution preconditions of each tool, so a call
  * that the tool will refuse does not mark the turn.
- *
- * @param name - wire tool name.
- * @param raw - raw argument JSON.
- * @returns true when the call is a mutation.
  */
 export function isMutationCall(name: string | undefined, raw: unknown): boolean {
   switch (name) {
@@ -172,7 +160,6 @@ function eventSeq(value: unknown): number | null {
 /**
  * Build the state-only definition that publishes whether a Turn changed files
  * and the sequence of its latest `workspace/changes` announcement.
- * @returns a Conversation node definition without a target.
  */
 export function createTurnChangesDefinition(): ConversationNodeDefinition<TurnChangesState> {
   return {
@@ -236,11 +223,7 @@ export function createTurnChangesDefinition(): ConversationNodeDefinition<TurnCh
   }
 }
 
-/**
- * Read the published change coordinates of a Turn Location.
- * @param turn - turn location.
- * @returns the coordinates, or null when unchanged.
- */
+/** Read the published change coordinates of a Turn Location. */
 export function turnChanges(turn: TrackedTurn | null | undefined): TurnChanges | null {
   if (turn === null || turn === undefined || typeof turn.data?.get !== 'function') return null
   const value = turn.data.get(TURN_CHANGES_KIND)
@@ -250,11 +233,7 @@ export function turnChanges(turn: TrackedTurn | null | undefined): TurnChanges |
   return { turn: turnNumber, seq: eventSeq(value.seq) }
 }
 
-/**
- * Whether a Turn Location says this Turn changed files.
- * @param turn - turn location.
- * @returns true when the definition published a change.
- */
+/** Whether a Turn Location says this Turn changed files. */
 export function turnChangedFiles(turn: TrackedTurn | null | undefined): boolean {
   return turnChanges(turn) !== null
 }

@@ -22,12 +22,7 @@ export function reducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-/**
- * The boxes of the elements carrying `data-repository`, by repository.
- * @param root - the panel root.
- * @param selector - which elements.
- * @returns each element's box.
- */
+/** The boxes of the elements carrying `data-repository`, by repository. */
 export function repositoryRects(root: HTMLElement | null, selector: string): Map<string, DOMRect> {
   const rects = new Map<string, DOMRect>()
   for (const element of root?.querySelectorAll<HTMLElement>(selector) ?? []) {
@@ -103,11 +98,7 @@ export function clearMotionGhosts(root: HTMLElement | null): void {
   root?.querySelectorAll('.vcs-motion-ghost').forEach(ghost => { ghost.remove() })
 }
 
-/**
- * Leave a copy of an element fading out where it stood while the layout changes.
- * @param root - the panel root, which positions the copy.
- * @param element - the element leaving, such as the detail pane.
- */
+/** Leave a copy of an element fading out where it stood while the layout changes. */
 export function fadeOutInPlace(root: HTMLElement | null, element: HTMLElement | null, offset = 48): void {
   if (root === null || element === null || reducedMotion() || typeof element.animate !== 'function') return
   const frame = root.getBoundingClientRect()
@@ -133,10 +124,7 @@ function fadeGhost(
     .finished.catch(() => {}).finally(() => { ghost.remove() })
 }
 
-/**
- * Bring an element back in from the side after the layout returned.
- * @param element - the element returning, such as the detail pane.
- */
+/** Bring an element back in from the side after the layout returned. */
 export function slideIn(element: HTMLElement | null, offset = 32): void {
   if (element === null || reducedMotion() || typeof element.animate !== 'function') return
   element.animate([{ opacity: 0, transform: translate(offset, 0) }, { opacity: 1, transform: 'none' }],

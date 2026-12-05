@@ -97,11 +97,6 @@ export class VcsError extends Error {
   /** The redacted diagnostic for the Host log; never sent to the browser. */
   readonly detail?: string
 
-  /**
-   * @param code - one of the keys of {@link ERROR_STATUS}.
-   * @param message - browser-safe explanation.
-   * @param detail - redacted diagnostic for the Host log; never sent to the browser.
-   */
   constructor(code: string, message: string, detail?: string) {
     super(message)
     this.name = 'VcsError'
@@ -169,12 +164,7 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * A JSON success answer.
- * @param value - the payload.
- * @param status - the HTTP status.
- * @returns the response.
- */
+/** A JSON success answer. */
 export function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: NO_STORE })
 }
@@ -182,8 +172,6 @@ export function json(value: unknown, status = 200): Response {
 /**
  * Translate one failure into the stable `{ error: { code, message } }` shape.
  * Unknown failures collapse to `internal`; their own text stays in the log.
- * @param error - the caught failure.
- * @returns the JSON error answer.
  */
 export function errorResponse(error: unknown): Response {
   const code: VcsErrorCode = error instanceof VcsError ? error.code : 'internal'

@@ -12,11 +12,7 @@ type Listener = (command: PanelCommand) => void
 const listeners = new Map<string, Set<Listener>>()
 const pending = new Map<string, PanelCommand>()
 
-/**
- * Send a command to the Session's panel, or keep it until the panel listens.
- * @param sessionId - the Session whose panel acts.
- * @param command - what to do.
- */
+/** Send a command to the Session's panel, or keep it until the panel listens. */
 export function sendPanelCommand(sessionId: string, command: PanelCommand): void {
   const set = listeners.get(sessionId)
   if (set === undefined || set.size === 0) {
@@ -26,12 +22,7 @@ export function sendPanelCommand(sessionId: string, command: PanelCommand): void
   for (const listener of set) listener(command)
 }
 
-/**
- * Receive the commands of one Session's panel.
- * @param sessionId - the panel's Session.
- * @param listener - called with each command.
- * @returns the unsubscribe function.
- */
+/** Receive the commands of one Session's panel. */
 export function onPanelCommand(sessionId: string, listener: Listener): () => void {
   const set = listeners.get(sessionId) ?? new Set<Listener>()
   set.add(listener)

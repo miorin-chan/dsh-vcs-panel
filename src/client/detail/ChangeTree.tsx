@@ -232,8 +232,6 @@ function foldedText(reason: FoldReason, entry: FileEntry, t: Translate, locale: 
 /**
  * Keys a reading position may fall back to when its exact row is not rendered,
  * from the row itself up to its group row.
- * @param key - a row key.
- * @returns candidate keys, nearest first.
  */
 function ancestorKeys(key: string): string[] {
   const candidates = [key]
@@ -486,10 +484,7 @@ export interface ChangeTreeProps {
   locale?: string
 }
 
-/**
- * Render the change tree of one node.
- * @param props - rows, expansion data, and panel state.
- */
+/** Render the change tree of one node. */
 export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, split, wrap, revision, backgroundDiffRevision, cache,
   initialAnchor, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,

@@ -91,12 +91,7 @@ function sameTabHead(a: TabHead | null, b: TabHead | null): boolean {
   }
 }
 
-/**
- * Whether two snapshots represent the exact same tab title state.
- * @param a - previous snapshot.
- * @param b - candidate snapshot.
- * @returns true when both snapshots carry identical fields.
- */
+/** Whether two snapshots represent the exact same tab title state. */
 export function sameTabTitleSnapshot(a: TabTitleSnapshot | null, b: TabTitleSnapshot | null): boolean {
   if (a === b) return true
   if (a === null || b === null || a.mode !== b.mode) return false
@@ -119,11 +114,7 @@ export function sameTabTitleSnapshot(a: TabTitleSnapshot | null, b: TabTitleSnap
   }
 }
 
-/**
- * Extract the repository directory's basename from a persisted root path.
- * @param path - POSIX or Windows repository path.
- * @returns trailing directory name, or null for empty paths and filesystem roots.
- */
+/** Extract the repository directory's basename from a persisted root path. */
 export function repoBaseName(path: string): string | null {
   if (typeof path !== 'string' || path === '') return null
   const trimmed = path.replace(/[/\\]+$/u, '')
@@ -133,12 +124,7 @@ export function repoBaseName(path: string): string | null {
   return segment === '' ? null : segment
 }
 
-/**
- * Recover a coarse tab title snapshot from `sessionStorage` before the panel mounts.
- * @param sessionId - Session owning the tab.
- * @param [storage] - sessionStorage-compatible store.
- * @returns restored snapshot, or null when no persisted view exists.
- */
+/** Recover a coarse tab title snapshot from `sessionStorage` before the panel mounts. */
 export function fallbackTabTitleSnapshot(
   sessionId: string,
   storage: Storage | undefined = globalThis.sessionStorage,
@@ -171,8 +157,6 @@ export function fallbackTabTitleSnapshot(
  *
  * Returns `null` during initial discovery before any repository is known so a
  * mounting panel keeps its `sessionStorage` fallback until discovery settles.
- * @param input - live panel inputs.
- * @returns snapshot to publish, or null while initial discovery is still pending.
  */
 export function buildTabTitleSnapshot(input: TabTitleInput): TabTitleSnapshot | null {
   const repositoryCount = input.repositoryCount > 0 ? input.repositoryCount : null
@@ -254,13 +238,7 @@ export function buildTabTitleSnapshot(input: TabTitleInput): TabTitleSnapshot | 
   }
 }
 
-/**
- * Format a snapshot into the compact chip label and full hover tooltip.
- * @param snapshot - live or recovered snapshot, or null.
- * @param t - localized translate function in the `vcs` namespace.
- * @param [locale] - active BCP 47 locale tag for number and plural formatting.
- * @returns chip label, tooltip, and whether the label is user-named content.
- */
+/** Format a snapshot into the compact chip label and full hover tooltip. */
 export function formatTabTitle(
   snapshot: TabTitleSnapshot | null,
   t: Translate,
@@ -371,11 +349,7 @@ export function formatTabTitle(
   }
 }
 
-/**
- * Create a per-Session in-memory store for tab title snapshots with bounded idle LRU eviction.
- * @param [options] - optional capacity settings.
- * @returns the store.
- */
+/** Create a per-Session in-memory store for tab title snapshots with bounded idle LRU eviction. */
 export function createTabTitleStore({ maxIdle = DEFAULT_MAX_IDLE }: { maxIdle?: number } = {}): TabTitleStore {
   const snapshots = new Map<string, TabTitleSnapshot>()
   const listeners = new Map<string, Set<() => void>>()

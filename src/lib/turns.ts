@@ -186,10 +186,6 @@ function waitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal | null): Pr
  * Subscribe to one agent lifecycle event. DSH declares these names in a
  * package this plugin does not depend on; the listener shapes above state what
  * this tracker reads.
- * @param ctx - Host context.
- * @param name - the event name.
- * @param listener - the listener.
- * @returns the disposer.
  */
 function onAgentEvent<K extends keyof AgentLifecycleEvents>(
   ctx: Context,
@@ -203,12 +199,7 @@ function onAgentEvent<K extends keyof AgentLifecycleEvents>(
   return on(name, listener)
 }
 
-/**
- * Create the Host tracker that records each turn's active repository head.
- * @param ctx - Host context carrying `fs` and `subprocess`.
- * @param options - shared backends and plugin lifetime signal.
- * @returns the tracker the routes and the Host lifecycle use.
- */
+/** Create the Host tracker that records each turn's active repository head. */
 export function createTurnTracker(
   ctx: Context,
   { backends = createBackends(ctx), signal }: TurnTrackerOptions = {},

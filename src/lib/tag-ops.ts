@@ -22,13 +22,7 @@ export type GitTagRequest =
 /** The outcome of one tag action. */
 export type GitTagOpResult = { tag: string } | { tag: string; remote: string; pushed: boolean }
 
-/**
- * Check that one local tag exists before a write names it.
- * @param git - command runner.
- * @param root - repository root.
- * @param tag - the tag name.
- * @param signal - cancellation.
- */
+/** Check that one local tag exists before a write names it. */
 async function requireGitTag(git: GitRunner, root: string, tag: string, signal: AbortSignal): Promise<void> {
   await validateRefFormat(git, root, `refs/tags/${tag}`, 'bad-request', 'That is not a valid tag name.', signal)
   if (!(await refExists(git, root, `refs/tags/${tag}`, signal))) {
@@ -67,14 +61,7 @@ async function pushGitTag(
   return { tag, remote, pushed }
 }
 
-/**
- * Dispatch one validated tag action.
- * @param git - command runner.
- * @param root - repository root.
- * @param request - validated request.
- * @param signal - cancellation.
- * @returns the action outcome.
- */
+/** Dispatch one validated tag action. */
 export function runGitTagOp(
   git: GitRunner,
   root: string,

@@ -57,26 +57,13 @@ export interface RebaseTarget extends RevisionTargetBase {
   targetArg: string
 }
 
-/**
- * The symbolic name of the checked-out branch, or an empty string when HEAD is detached.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the branch name, or an empty string.
- */
+/** The symbolic name of the checked-out branch, or an empty string when HEAD is detached. */
 export async function currentBranch(git: GitRunner, root: string, signal?: AbortSignal): Promise<string> {
   const result = await git.run(['symbolic-ref', '-q', '--short', 'HEAD'], { cwd: root, signal })
   return result.exitCode === 0 ? result.stdout.trim() : ''
 }
 
-/**
- * Resolve one revision to a commit id.
- * @param git - command runner.
- * @param root - repository root.
- * @param revision - revision expression.
- * @param signal - cancellation.
- * @returns the id, or null when it does not resolve.
- */
+/** Resolve one revision to a commit id. */
 export async function commitAt(
   git: GitRunner,
   root: string,
@@ -104,14 +91,7 @@ export async function requireCommit(
   return full
 }
 
-/**
- * Whether an exact full ref (e.g. `refs/heads/main`, `refs/tags/v1`) exists.
- * @param git - command runner.
- * @param root - repository root.
- * @param fullRef - full ref name.
- * @param signal - cancellation.
- * @returns true when the ref exists.
- */
+/** Whether an exact full ref (e.g. `refs/heads/main`, `refs/tags/v1`) exists. */
 export async function refExists(
   git: GitRunner,
   root: string,
@@ -123,16 +103,7 @@ export async function refExists(
   return result.exitCode === 0
 }
 
-/**
- * Validate a full ref name with `git check-ref-format`, rejecting revision syntax.
- * @param git - command runner.
- * @param root - repository root.
- * @param fullRef - full ref name such as `refs/heads/<name>` or `refs/tags/<name>`.
- * @param invalidCode - VcsError code when malformed.
- * @param invalidMessage - browser-safe error message when malformed.
- * @param signal - cancellation.
- * @returns nothing; the promise rejects when malformed.
- */
+/** Validate a full ref name with `git check-ref-format`, rejecting revision syntax. */
 export async function validateRefFormat(
   git: GitRunner,
   root: string,
@@ -168,14 +139,7 @@ export async function requireAbsentBranch(git: GitRunner, root: string, branch: 
   }
 }
 
-/**
- * Confirm one local branch exists in `refs/heads/` and whether it is checked out.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - local branch name.
- * @param signal - cancellation.
- * @returns branch state.
- */
+/** Confirm one local branch exists in `refs/heads/` and whether it is checked out. */
 export async function requireLocalBranch(
   git: GitRunner,
   root: string,
@@ -229,14 +193,7 @@ export async function runAbortableOp(
   return result
 }
 
-/**
- * Merge one branch ref or commit id into the checked-out branch, aborting on conflict.
- * @param git - command runner.
- * @param root - repository root.
- * @param target - merge target.
- * @param signal - cancellation.
- * @returns the checked-out branch, the merged commit, and how it landed.
- */
+/** Merge one branch ref or commit id into the checked-out branch, aborting on conflict. */
 export async function mergeRevisionIntoCurrent(
   git: GitRunner,
   root: string,
@@ -283,14 +240,7 @@ export async function mergeRevisionIntoCurrent(
   return { current, sha: resolvedTarget, result: outcome }
 }
 
-/**
- * Rebase the checked-out branch onto one branch or commit id, aborting on conflict.
- * @param git - command runner.
- * @param root - repository root.
- * @param target - new base.
- * @param signal - cancellation.
- * @returns the checked-out branch.
- */
+/** Rebase the checked-out branch onto one branch or commit id, aborting on conflict. */
 export async function rebaseCurrentOntoRevision(
   git: GitRunner,
   root: string,

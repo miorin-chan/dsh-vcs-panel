@@ -32,9 +32,6 @@ const CLEAR_LOCAL_GIT_ENV = Object.fromEntries([
  * git itself does; `--no-ext-diff` is added by each comparison call site.
  */
 export class GitRunner extends CommandRunner {
-  /**
-   * @param ctx - Host context carrying the subprocess capability.
-   */
   constructor(ctx: Context) {
     super(ctx, {
       command: 'git',

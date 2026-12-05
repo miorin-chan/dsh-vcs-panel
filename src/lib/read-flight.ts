@@ -14,13 +14,7 @@ interface Flight<T> {
 
 /** Coalesced reads keyed by a working-directory or repository root. */
 export interface ReadFlight<T> {
-  /**
-   * Read one root's status, sharing an in-flight read.
-   * @param root - repository root.
-   * @param run - the read itself.
-   * @param signal - request cancellation.
-   * @returns the read's result.
-   */
+  /** Read one root's status, sharing an in-flight read. */
   read(root: string, run: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T>
   /** Mark the root's in-flight read stale so the next request replaces it. */
   invalidate(root: string): void

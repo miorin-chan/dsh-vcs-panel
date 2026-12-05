@@ -26,8 +26,6 @@ export interface WorktreeChoice extends WorktreeInfo {
 /**
  * The checked working copies of one repository; a backend that cannot list
  * them still has the repository's own checkout.
- * @param repository - the repository the panel shows, or null.
- * @returns the checkouts, empty when the backend has no working copy.
  */
 export function repositoryWorktrees(repository: RepositoryInfo | null | undefined): WorktreeInfo[] {
   if (repository?.capabilities?.workingCopy == null) return []

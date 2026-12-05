@@ -122,9 +122,6 @@ export const DEFAULT_ROW_HEIGHT = 44
 /**
  * Map a lane-space color index onto the palette, recycling when the index is
  * out of range. Negative and non-finite indexes fall back to the first color.
- *
- * @param color Palette index produced by {@link buildGraph}.
- * @returns Palette hex color.
  */
 export function resolveColor(color: number): string {
   if (!Number.isFinite(color)) return COLOR_PALETTE[0]
@@ -135,10 +132,6 @@ export function resolveColor(color: number): string {
 /**
  * Pick the first palette color not used by an active lane, cycling through the
  * palette when every color is already taken.
- *
- * @param unsolved Active lanes.
- * @param overflow Rotating fallback index for the overflow case.
- * @returns Palette index.
  */
 function pickColor(unsolved: readonly PathHelper[], overflow: { n: number }): number {
   let mask = 0
@@ -171,12 +164,6 @@ class PathHelper {
   /** Greatest y appended so far, in rows. */
   endY: number
 
-  /**
-   * @param next Sha of the commit this lane is waiting for.
-   * @param color Palette index.
-   * @param start First point.
-   * @param [to] Optional second point (new side lane).
-   */
   constructor(next: string, color: number, start: GraphPoint, to?: GraphPoint) {
     this.next = next
     this.path = { points: [], color }
@@ -248,10 +235,6 @@ class PathHelper {
  *
  * Each virtual row has a dashed lane ending on its HEAD or stash base. Real
  * commit edges never reuse those lanes.
- *
- * @param commits Ordered nodes: selected worktrees, then commits from `vcs.log`.
- * @returns Layout with one dot per commit (in commit order) and the content offset for
- *   each row in x pixel space (directly usable as a padding-left).
  */
 export function buildGraph(commits: readonly GraphCommit[]): GraphLayout {
   const list: readonly GraphCommit[] = Array.isArray(commits) ? commits : []
@@ -418,10 +401,6 @@ export function buildGraph(commits: readonly GraphCommit[]): GraphLayout {
  * Build the SVG `d` attribute for one lane: a line through the points with
  * quadratic smoothing at direction changes (SourceGit's `DrawCurves`, as
  * ported by git-graph-plus).
- *
- * @param points Lane polyline in layout units.
- * @param [rowHeight] Pixel height of one row unit.
- * @returns `d` attribute, or an empty string for fewer than two points.
  */
 export function buildPathD(points: readonly GraphPoint[], rowHeight = DEFAULT_ROW_HEIGHT): string {
   if (!Array.isArray(points) || points.length < 2) return ''
@@ -459,13 +438,7 @@ export function buildPathD(points: readonly GraphPoint[], rowHeight = DEFAULT_RO
   return parts.join(' ')
 }
 
-/**
- * Width the history row should reserve for the graph column, in pixels.
- *
- * @param layout Layout returned by {@link buildGraph}.
- * @param [bounds] Clamp range in pixels.
- * @returns Pixel width for the graph column / SVG.
- */
+/** Width the history row should reserve for the graph column, in pixels. */
 export function graphWidth(
   layout: { readonly commitLeftMargin?: readonly number[] } | null | undefined,
   { min = 24, max = 120 }: { min?: number; max?: number } = {},

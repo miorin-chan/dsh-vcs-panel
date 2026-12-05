@@ -49,11 +49,7 @@ export interface WorktreeOptions {
   commonDir?: string | null
 }
 
-/**
- * Read complete NUL-delimited records without unquoting paths or reasons.
- * @param stdout - `git worktree list --porcelain -z` output.
- * @returns the registered trees.
- */
+/** Read complete NUL-delimited records without unquoting paths or reasons. */
 export function* parseGitWorktrees(stdout: string): Generator<GitWorktree> {
   const records = stdout.split('\0\0')
   records.pop() // The last split is outside a complete record.

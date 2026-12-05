@@ -38,11 +38,7 @@ export interface TurnSummary {
   graphs?: readonly TurnRepository[]
 }
 
-/**
- * Normalize a turn's repository head descriptor from `/api/vcs.turn`.
- * @param value - decoded `head` field.
- * @returns the descriptor, or null when it is not one this panel knows.
- */
+/** Normalize a turn's repository head descriptor from `/api/vcs.turn`. */
 export function normalizeTurnHead(value: unknown): TurnHead | null {
   if (!isRecord(value)) return null
   switch (value.kind) {
@@ -64,11 +60,7 @@ export function normalizeTurnHead(value: unknown): TurnHead | null {
   }
 }
 
-/**
- * Normalize a decoded `/api/vcs.turn` answer.
- * @param value - decoded JSON body.
- * @returns the summary, or null when the answer is not one.
- */
+/** Normalize a decoded `/api/vcs.turn` answer. */
 export function normalizeTurnSummary(value: unknown): TurnSummary | null {
   if (!isRecord(value)) return null
   const answer = value
@@ -161,11 +153,7 @@ export interface TurnSummaryStore {
   dispose(): void
 }
 
-/**
- * Create a per-turn summary cache.
- * @param options - injection seams for tests.
- * @returns the store.
- */
+/** Create a per-turn summary cache. */
 export function createTurnSummaryStore({
   createApiImpl = createApi,
   maxIdle = MAX_IDLE_TURN_SUMMARIES,

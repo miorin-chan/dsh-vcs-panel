@@ -84,19 +84,9 @@ export const inject = ['slots', 'locale', 'uiConversation', 'sidebarRight', 'sid
  * package and restated here.
  */
 interface SlotRegistryFace {
-  /**
-   * Run one registration inside the slot's lifetime.
-   * @param name - slot key.
-   * @param register - the registration, returning its disposer.
-   * @returns the occurrence's disposer.
-   */
+  /** Run one registration inside the slot's lifetime. */
   inject(name: string, register: () => () => void): () => void
-  /**
-   * Contribute one component to a declared slot.
-   * @param options - the slot key and its kind-specific fields.
-   * @param component - the entry component.
-   * @returns the registration's disposer.
-   */
+  /** Contribute one component to a declared slot. */
   register(options: SlotRegistration, component: SlotComponent<never>): () => void
 }
 
@@ -243,7 +233,6 @@ function registerLayoutShortcut(
  * Register the Sidebar page, its guide card, the Turn-tail entry, the locale
  * dictionaries, the Turn fold, and the panel shortcut for the lifetime of this
  * plugin entry.
- * @param ctx - the Client root context.
  */
 export function apply(ctx: Context): void {
   // The renderer's slot registry is not part of this plugin's installed type
@@ -279,7 +268,6 @@ export function apply(ctx: Context): void {
    * Track the active UI locale so dates and counts follow the language switch.
    * The translate function reads the locale at call time; subscribing makes the
    * caller re-render when the switch happens.
-   * @returns active BCP 47 locale tag.
    */
   function useActiveLocale(): string {
     const [locale, setLocale] = useState(() => ctx.locale.getLocale().active)
@@ -295,8 +283,6 @@ export function apply(ctx: Context): void {
    * Opening or revealing the page asks the panel to refresh and land keyboard
    * focus after the host has focused its pane. An already visible page starts
    * with that request handled by the initial load.
-   * @param props - standard `sidebar.right.pane.tab` props.
-   * @returns the version control panel with the active locale.
    */
   function SidebarVcsView(props: SidebarVcsViewProps) {
     const locale = useActiveLocale()
@@ -355,8 +341,6 @@ export function apply(ctx: Context): void {
   /**
    * The Sidebar chip's text and branch icon. Subscribes to the per-Session live
    * snapshot store and falls back to `sessionStorage` before the body mounts.
-   * @param props - standard `sidebar.right.pane.tab.title` props.
-   * @returns the branch icon and live context label with full hover tooltip.
    */
   function VcsTabTitle(props?: SidebarVcsTitleProps) {
     const locale = useActiveLocale()

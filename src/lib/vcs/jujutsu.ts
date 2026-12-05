@@ -94,9 +94,6 @@ export class JujutsuBackend {
   /** The `jj` runner. */
   declare readonly runner: JujutsuRunner
 
-  /**
-   * @param ctx - Host context carrying `subprocess`.
-   */
   constructor(ctx: Context) {
     this.ctx = ctx
     this.runner = new JujutsuRunner(ctx)
@@ -146,23 +143,14 @@ export class JujutsuBackend {
     return deleteJjWorkspace(this.ctx, this.runner, root, common, tree, action, signal, recheck, changed)
   }
 
-  /**
-   * Fail with `vcs-missing` when this host has no jj.
-   * @param signal - cancellation.
-   * @returns nothing; rejects when jj is missing.
-   */
+  /** Fail with `vcs-missing` when this host has no jj. */
   async require(signal: AbortSignal): Promise<void> {
     if (await this.runner.resolve(signal) === null) {
       throw new VcsError('vcs-missing', 'jj is not available on this host.')
     }
   }
 
-  /**
-   * Read-only working-copy identity without snapshotting or touching the op log.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns the working-copy identity, or null when jj cannot report one.
-   */
+  /** Read-only working-copy identity without snapshotting or touching the op log. */
   async head(root: string, signal: AbortSignal): Promise<VcsHead | null> {
     if (await this.runner.resolve(signal) === null) return null
     const result = await this.#read(
@@ -182,10 +170,6 @@ export class JujutsuBackend {
    * every other read reuses the last one, and concurrent callers share the
    * in-flight snapshot. That keeps writes to one per refresh, not one per
    * route request.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @param options - whether to force a new snapshot.
-   * @returns nothing; rejects when the snapshot fails.
    */
   async #observe(
     root: string,
@@ -241,12 +225,7 @@ export class JujutsuBackend {
     })
   }
 
-  /**
-   * Run the one command that snapshots the working copy.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns nothing; rejects when the snapshot fails.
-   */
+  /** Run the one command that snapshots the working copy. */
   async #snapshot(root: string, signal: AbortSignal): Promise<void> {
     const result = await this.runner.run(
       ['log', '--no-graph', '-r', WORKING_COPY_NODE, '-T', JJ_SNAPSHOT_TEMPLATE],
@@ -258,23 +237,12 @@ export class JujutsuBackend {
     }
   }
 
-  /**
-   * Run one read command without snapshotting again.
-   * @param args - jj arguments after the fixed prefix.
-   * @param options - run options.
-   * @returns the command result.
-   */
+  /** Run one read command without snapshotting again. */
   async #read(args: string[], options: RunOptions): Promise<CommandResult> {
     return this.runner.run(['--ignore-working-copy', ...args], options)
   }
 
-  /**
-   * Read one commit's detail record.
-   * @param root - repository root.
-   * @param rev - `@` or a validated revision.
-   * @param signal - cancellation.
-   * @returns the parsed commit and its raw record.
-   */
+  /** Read one commit's detail record. */
   async #readDetail(root: string, rev: string, signal: AbortSignal): Promise<{ commit: JjCommit, record: JjRecord }> {
     const result = await this.#read(
       ['log', '--no-graph', '-r', rev, '-T', JJ_DETAIL_TEMPLATE],
@@ -292,13 +260,7 @@ export class JujutsuBackend {
     return { commit, record: records[0] }
   }
 
-  /**
-   * Read the changed-file entries of one commit.
-   * @param root - repository root.
-   * @param rev - `@` or a full commit id.
-   * @param signal - cancellation.
-   * @returns the parsed entries.
-   */
+  /** Read the changed-file entries of one commit. */
   async #readEntries(root: string, rev: string, signal: AbortSignal): Promise<JjEntry[]> {
     const result = await this.#read(
       ['diff', '-r', rev, '-T', JJ_DIFF_ENTRY_TEMPLATE],
@@ -318,13 +280,7 @@ export class JujutsuBackend {
     return this.#observe(root, signal, { fresh: true })
   }
 
-  /**
-   * Working-copy facts for the header, timeline, and default selection.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @param options - allow status to snapshot the working copy.
-   * @returns the status payload.
-   */
+  /** Working-copy facts for the header, timeline, and default selection. */
   async status(
     root: string,
     signal: AbortSignal,
@@ -357,13 +313,7 @@ export class JujutsuBackend {
     }
   }
 
-  /**
-   * One page of history.
-   * @param root - repository root.
-   * @param page - range, pagination, and validated workspace heads.
-   * @param signal - cancellation.
-   * @returns the page.
-   */
+  /** One page of history. */
   async log(root: string, page: LogPage, signal: AbortSignal): Promise<LogPageAnswer> {
     const { ref, limit, skip } = page
     const cap = Math.min(skip + limit, LOG_SKIP_MAX)
@@ -417,13 +367,7 @@ export class JujutsuBackend {
     return parseJjRecords(result.stdout).map(parseJjCommit).filter(commit => commit !== undefined)
   }
 
-  /**
-   * One commit's metadata and changed files.
-   * @param root - repository root.
-   * @param rawRev - `@` or a commit id.
-   * @param signal - cancellation.
-   * @returns the commit.
-   */
+  /** One commit's metadata and changed files. */
   async commit(root: string, rawRev: unknown, signal: AbortSignal): Promise<CommitAnswer> {
     const rev = validateRevision(rawRev)
     if (rev === undefined) throw badRequest('sha must be @ or a hexadecimal commit id.')
@@ -443,13 +387,7 @@ export class JujutsuBackend {
     }
   }
 
-  /**
-   * One file's comparison within a commit, or in the working-copy commit.
-   * @param root - repository root.
-   * @param target - comparison target.
-   * @param signal - cancellation.
-   * @returns the comparison state.
-   */
+  /** One file's comparison within a commit, or in the working-copy commit. */
   async diff(root: string, target: DiffTarget, signal: AbortSignal): Promise<DiffAnswer> {
     if (target.scope !== 'commit') {
       throw badRequest('scope is commit for Jujutsu.')

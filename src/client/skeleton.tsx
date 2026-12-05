@@ -20,12 +20,7 @@ const WIDTHS = [68, 46, 82, 57, 74, 40, 63, 88, 51, 70]
 /** Tree depths of the skeleton rows: a directory with files, then a nested one. */
 const TREE_DEPTHS = [0, 1, 1, 1, 0, 1, 2, 2]
 
-/**
- * One cycled bar width.
- * @param index - row index.
- * @param scale - fraction of the cycled width.
- * @returns a CSS percentage.
- */
+/** One cycled bar width. */
 export function barWidth(index: number, scale = 1): string {
   return `${Math.round(WIDTHS[index % WIDTHS.length] * scale)}%`
 }

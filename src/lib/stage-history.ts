@@ -84,34 +84,18 @@ interface TreeHistory {
 /** No history exists for a repository the panel has not staged in. */
 export const EMPTY_STAGE_HISTORY: StageHistoryTips = Object.freeze({ undo: null, redo: null })
 
-/**
- * Whether two index entries are the same semantic entry.
- * @param a - one entry, or null for an absent path.
- * @param b - another entry, or null.
- * @returns true when both name the same object, mode, stage, and flags.
- */
+/** Whether two index entries are the same semantic entry. */
 function entryEquals(a: IndexEntry | null, b: IndexEntry | null): boolean {
   return a === b || (a != null && b != null && a.oid === b.oid && a.mode === b.mode
     && a.stage === b.stage && a.flags === b.flags)
 }
 
-/**
- * Whether one path still holds the expected entry.
- * @param entries - the index entries to check.
- * @param path - the path to check.
- * @param expected - the expected entry, or null for absent.
- * @returns true when the path matches.
- */
+/** Whether one path still holds the expected entry. */
 function entryMatches(entries: Map<string, IndexEntry>, path: string, expected: IndexEntry | null): boolean {
   return entryEquals(entries.get(path) ?? null, expected)
 }
 
-/**
- * Whether two index reads share every entry.
- * @param before - one read.
- * @param after - another read.
- * @returns true when both have the same paths and entries.
- */
+/** Whether two index reads share every entry. */
 function sameEntries(before: Map<string, IndexEntry>, after: Map<string, IndexEntry>): boolean {
   if (before.size !== after.size) return false
   for (const [path, entry] of before) {
@@ -120,12 +104,7 @@ function sameEntries(before: Map<string, IndexEntry>, after: Map<string, IndexEn
   return true
 }
 
-/**
- * Whether a recorded history still describes the current repository state.
- * @param history - the recorded history.
- * @param state - the current index and HEAD state.
- * @returns true when the history can be replayed.
- */
+/** Whether a recorded history still describes the current repository state. */
 function stillMatches(history: TreeHistory, state: IndexState): boolean {
   if (history.identity !== state.identity || !sameHead(history.head, state.head)) return false
   const expected = new Map<string, IndexEntry | null>()
@@ -139,11 +118,7 @@ function stillMatches(history: TreeHistory, state: IndexState): boolean {
   return [...expected].every(([path, entry]) => entryMatches(state.entries, path, entry))
 }
 
-/**
- * Whether one entry can be recreated by `--index-info` without losing flags.
- * @param entry - the entry, or null for an absent path.
- * @returns true when the history may record it.
- */
+/** Whether one entry can be recreated by `--index-info` without losing flags. */
 function supported(entry: IndexEntry | null): boolean {
   // Only plain blobs can be recreated by --index-info without losing flags.
   // Gitlinks identify objects that can legitimately be absent from this repo.
@@ -153,9 +128,6 @@ function supported(entry: IndexEntry | null): boolean {
 /**
  * What one staging write did, as the undo and redo controls name it: a file
  * with its selected line count, or the common folder of several files.
- * @param target - the write's target.
- * @param files - the resolved files of a several-file write.
- * @returns the description the history records.
  */
 function describe(target: StagingWriteTarget, files?: string[]): Omit<StageSummary, 'id'> {
   if (files === undefined) {
@@ -171,13 +143,7 @@ function describe(target: StagingWriteTarget, files?: string[]): Omit<StageSumma
   return { scope: target.scope, path: commonDirectory(files), fileCount: files.length }
 }
 
-/**
- * The entries that changed under the write's paths.
- * @param before - the index before the write.
- * @param after - the index after the write.
- * @param paths - the paths the write touched.
- * @returns every changed entry.
- */
+/** The entries that changed under the write's paths. */
 function changesAt(
   before: Map<string, IndexEntry>,
   after: Map<string, IndexEntry>,
@@ -192,12 +158,7 @@ function changesAt(
   return changes
 }
 
-/**
- * Refuse to record a write that changed an entry outside its paths.
- * @param before - the index before the write.
- * @param after - the index after the write.
- * @param paths - the paths the write was allowed to touch.
- */
+/** Refuse to record a write that changed an entry outside its paths. */
 function assertOnlyPathsChanged(before: Map<string, IndexEntry>, after: Map<string, IndexEntry>, paths: string[]): void {
   for (const [current, other] of [[before, after], [after, before]]) {
     for (const [path, entry] of current) {
@@ -206,15 +167,7 @@ function assertOnlyPathsChanged(before: Map<string, IndexEntry>, after: Map<stri
   }
 }
 
-/**
- * Write the wanted entries back into the scratch index.
- * @param git - the transaction's Git runner.
- * @param root - repository root.
- * @param changes - the entries to restore.
- * @param direction - which side to restore.
- * @param head - the HEAD state the history was recorded against.
- * @param signal - cancellation.
- */
+/** Write the wanted entries back into the scratch index. */
 async function restoreEntries(
   git: IndexTransactionRunner,
   root: string,
@@ -263,11 +216,7 @@ export class StageHistory {
     this.git = git
   }
 
-  /**
-   * The undo and redo entries available for one repository.
-   * @param root - repository root.
-   * @returns the two tips.
-   */
+  /** The undo and redo entries available for one repository. */
   tips(root: string): StageHistoryTips {
     const history = this.#trees.get(root)
     if (history === undefined) return EMPTY_STAGE_HISTORY
@@ -277,10 +226,7 @@ export class StageHistory {
     }
   }
 
-  /**
-   * Drop one repository's history.
-   * @param root - repository root.
-   */
+  /** Drop one repository's history. */
   #clear(root: string): void {
     const history = this.#trees.get(root)
     if (history === undefined) return
@@ -288,11 +234,7 @@ export class StageHistory {
     this.#trees.delete(root)
   }
 
-  /**
-   * Drop the oldest record of one history.
-   * @param root - repository root.
-   * @param history - the history to trim.
-   */
+  /** Drop the oldest record of one history. */
   #dropOldest(root: string, history: TreeHistory): void {
     const [oldest] = history.records.splice(0, 1)
     this.#bytes -= oldest.bytes
@@ -300,13 +242,7 @@ export class StageHistory {
     if (history.records.length === 0) this.#trees.delete(root)
   }
 
-  /**
-   * Record one write, dropping the redo tail and trimming the oldest entries.
-   * @param root - repository root.
-   * @param state - the index and HEAD state the write saw.
-   * @param description - what the write did.
-   * @param changes - the entries it changed.
-   */
+  /** Record one write, dropping the redo tail and trimming the oldest entries. */
   #add(root: string, state: IndexState, description: Omit<StageSummary, 'id'>, changes: EntryChange[]): void {
     let history = this.#trees.get(root)
     if (history !== undefined && !stillMatches(history, state)) {
@@ -338,14 +274,7 @@ export class StageHistory {
     }
   }
 
-  /**
-   * Run one staging write inside a transaction and record it.
-   * @param root - repository root.
-   * @param target - the validated target.
-   * @param signal - cancellation.
-   * @param apply - performs the index write and reports the resolved paths.
-   * @returns the answer the route sends.
-   */
+  /** Run one staging write inside a transaction and record it. */
   async stage(
     root: string,
     target: StagingWriteTarget,
@@ -371,13 +300,7 @@ export class StageHistory {
     }, { staging: true })
   }
 
-  /**
-   * Replay one undo or redo entry inside a transaction.
-   * @param root - repository root.
-   * @param request - the entry to replay and the direction.
-   * @param signal - cancellation.
-   * @returns the action and the new tips.
-   */
+  /** Replay one undo or redo entry inside a transaction. */
   async replay(
     root: string,
     { action, id }: { action: 'undo' | 'redo'; id: string },
@@ -417,10 +340,6 @@ export class StageHistory {
   /**
    * Keep the history honest around one panel write: only a successful write
    * that changed the index or HEAD breaks the chain.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @param write - the write to run.
-   * @returns whatever the write returns.
    */
   async aroundWrite<T>(root: string, signal: AbortSignal, write: () => Promise<T>): Promise<T> {
     if (!this.#trees.has(root)) return write()

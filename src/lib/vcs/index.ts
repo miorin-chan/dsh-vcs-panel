@@ -312,11 +312,7 @@ export const VCS_MARKERS: readonly { vcs: string, marker: string }[] = Object.fr
   Object.freeze({ vcs: 'git', marker: '.git' }),
 ])
 
-/**
- * Instantiate every backend once for one Host context.
- * @param ctx - Host context carrying `fs` and `subprocess`.
- * @returns the registry.
- */
+/** Instantiate every backend once for one Host context. */
 export function createBackends(ctx: Context): BackendRegistry {
   const instances = new Map<string, VcsBackend>([
     ['jujutsu', new JujutsuBackend(ctx)],

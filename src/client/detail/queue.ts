@@ -20,11 +20,7 @@ export interface RequestQueue {
   readonly waiting: number
 }
 
-/**
- * Create a queue.
- * @param limit - tasks running at once.
- * @returns the queue.
- */
+/** Create a queue. */
 export function createQueue(limit: number): RequestQueue {
   let running = 0
   const waiting: QueueJob[] = []
@@ -48,11 +44,7 @@ export function createQueue(limit: number): RequestQueue {
   }
 
   return {
-    /**
-     * Add a task.
-     * @param task - starts the request when called.
-     * @returns removes the task if it has not started.
-     */
+    /** Add a task. */
     enqueue(task: () => Promise<unknown>): () => void {
       const job = { task, started: false }
       waiting.push(job)

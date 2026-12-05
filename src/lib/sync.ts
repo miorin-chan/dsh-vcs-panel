@@ -36,14 +36,7 @@ interface BranchDivergence {
   behind: number
 }
 
-/**
- * The checked-out branch name when HEAD points at a branch with at least one commit.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @param unbornMessage - error message when the checked-out branch has no commits yet.
- * @returns the checked-out branch name.
- */
+/** The checked-out branch name when HEAD points at a branch with at least one commit. */
 async function checkedOutCommitBranch(
   git: GitRunner,
   root: string,
@@ -60,14 +53,7 @@ async function checkedOutCommitBranch(
   return branch
 }
 
-/**
- * The checked-out branch and the upstream it tracks, from git's own config.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the tracking pair.
- * @throws `no-upstream` for a detached HEAD or an untracked branch.
- */
+/** The checked-out branch and the upstream it tracks, from git's own config. */
 async function trackingBranch(git: GitRunner, root: string, signal: AbortSignal): Promise<BranchTracking> {
   const branch = await checkedOutCommitBranch(git, root, signal, 'The branch has no commits to sync.')
   const { remote, merge } = await readBranchUpstream(git, root, branch, signal, {
@@ -114,13 +100,7 @@ async function fetchUpstreamRemote(
   }
 }
 
-/**
- * Commits on each side of `HEAD...@{upstream}`.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the upstream name and counts.
- */
+/** Commits on each side of `HEAD...@{upstream}`. */
 async function divergence(git: GitRunner, root: string, signal: AbortSignal): Promise<BranchDivergence> {
   const [named, counted] = await Promise.all([
     git.run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], { cwd: root, signal }),
@@ -223,16 +203,7 @@ async function pushCheckedOutBranch(git: GitRunner, root: string, signal: AbortS
   }
 }
 
-/**
- * Sync, pull, pull-rebase, or push the checked-out branch with its upstream.
- *
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation; the Host lifetime, not the browser request.
- * @param onFetch - freshness callback after a full wildcard remote fetch.
- * @param mode - sync operation mode (`'sync'` by default).
- * @returns what moved.
- */
+/** Sync, pull, pull-rebase, or push the checked-out branch with its upstream. */
 export async function syncGitBranch(
   git: GitRunner,
   root: string,

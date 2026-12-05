@@ -41,10 +41,6 @@ export interface RepositorySync {
 /**
  * The sync a repository row offers: the Host syncs whatever branch is checked
  * out at the repository entry, so the row reads that checkout's branch pointer.
- * @param repository - the row's repository.
- * @param capabilities - its backend's capabilities.
- * @param busy - the write holding its lock, if any.
- * @returns the sync, or null without sync, on a detached or unborn entry, or when the branch was not read.
  */
 export function repositorySync(
   repository: RepositoryView,

@@ -46,10 +46,7 @@ export interface DialogProps {
   className?: string
 }
 
-/**
- * Render one modal dialog.
- * @param props - dialog identity and handlers.
- */
+/** Render one modal dialog. */
 export function Dialog({
   titleId, title, busy, blocked = false, error, busyLabel, t, extraAction,
   cancelRef, cancelAutofocus = false, cancelAriaDisabled = false, canSubmit = false, danger = false, confirmLabel,

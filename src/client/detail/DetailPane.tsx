@@ -362,7 +362,6 @@ export interface DetailPaneProps {
 /**
  * Render the detail of one node. The parent keys this component by node, so
  * every node starts with fresh local state.
- * @param props - node, data, and handlers from the panel.
  */
 export function DetailPane({
   api, repo, node, summary, stashEntry, status, statusState, statusError,

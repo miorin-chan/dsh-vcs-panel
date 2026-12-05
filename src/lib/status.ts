@@ -99,9 +99,6 @@ export interface FileEntry {
 /**
  * Read the first `count` space-separated fields of a record.
  * The remainder is the path, which may itself contain spaces or tabs.
- * @param line - the record without its kind prefix.
- * @param count - fixed fields before the path.
- * @returns the split record, or undefined when a field is missing.
  */
 function takeFields(line: string, count: number): { fields: string[], rest: string } | undefined {
   const fields: string[] = new Array(count)
@@ -115,11 +112,7 @@ function takeFields(line: string, count: number): { fields: string[], rest: stri
   return { fields, rest: line.slice(index) }
 }
 
-/**
- * One side of an XY status pair: `.` means "no change on this side".
- * @param value - the letter.
- * @returns the letter, or null.
- */
+/** One side of an XY status pair: `.` means "no change on this side". */
 function sideLetter(value: string | undefined): string | null {
   return value === undefined || value === '.' ? null : value
 }
@@ -129,9 +122,6 @@ function sideLetter(value: string | undefined): string | null {
  *
  * Entries keep both sides so the caller can put a file that changed in the
  * index and again in the working tree into both groups.
- *
- * @param text - NUL-separated porcelain v2 output.
- * @returns the branch facts and the raw entries.
  */
 export function parsePorcelainV2(text: string): PorcelainStatus {
   const fields = text.split(NUL)
@@ -222,9 +212,6 @@ export function parsePorcelainV2(text: string): PorcelainStatus {
  *
  * A rename prints an empty path field followed by two NUL-separated paths; the
  * new path is the one rows are keyed by.
- *
- * @param text - NUL-separated numstat output.
- * @returns counts by path.
  */
 export function parseNumstat(text: string): Map<string, Numstat> {
   const counts = new Map<string, Numstat>()
@@ -254,13 +241,7 @@ export function parseNumstat(text: string): Map<string, Numstat> {
   return counts
 }
 
-/**
- * Build one status file row.
- * @param entry - parsed status entry.
- * @param status - the letter for this group.
- * @param counts - numstat for this side.
- * @returns the row.
- */
+/** Build one status file row. */
 function fileEntry(entry: StatusEntry, status: string, counts: Map<string, Numstat>): FileEntry {
   const measured = counts.get(entry.path)
   return {
@@ -283,11 +264,6 @@ function fileEntry(entry: StatusEntry, status: string, counts: Map<string, Numst
  * are `U` against the index and carry `untracked: true`; untracked directories
  * keep their trailing slash and gain `directory: true`. Their contents are read
  * by the untracked route only when the row is opened.
- *
- * @param entries - parsed status entries.
- * @param stagedCounts - numstat of the index side.
- * @param unstagedCounts - numstat of the working-tree side.
- * @returns the three groups, whether any was capped, and the raw entry count.
  */
 export function buildStatusGroups(
   entries: StatusEntry[],

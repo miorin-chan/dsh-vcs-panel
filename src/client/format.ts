@@ -26,20 +26,13 @@ const STATUS_KEYS: Readonly<Record<string, string>> = {
 /**
  * Translation key for one Git status letter. An untracked row shows the same
  * `U` as a conflict but says "untracked", so the two read differently.
- * @param status - single-letter status.
- * @param [untracked] - whether the entry is untracked.
- * @returns locale key.
  */
 export function statusKey(status: string, untracked = false): string {
   if (untracked) return 'status.untracked'
   return STATUS_KEYS[status] ?? 'status.changed'
 }
 
-/**
- * Split a path into its directory and base name.
- * @param path - repository-relative path.
- * @returns the two halves.
- */
+/** Split a path into its directory and base name. */
 export function splitPath(path: string): { dir: string; base: string } {
   const cut = path.lastIndexOf('/')
   if (cut < 0) return { dir: '', base: path }
@@ -58,30 +51,17 @@ export function sessionRelativePath(cwd: string | null | undefined, path: string
   return path
 }
 
-/**
- * Shorten a commit id to Git's usual seven characters.
- * @param sha - a commit id.
- * @returns the short id.
- */
+/** Shorten a commit id to Git's usual seven characters. */
 export function shortSha(sha: string): string {
   return typeof sha === 'string' ? sha.slice(0, 7) : ''
 }
 
-/**
- * Shorten a change id for a dense row; the detail shows the full short id.
- * @param changeId - a change id.
- * @returns the prefix.
- */
+/** Shorten a change id for a dense row; the detail shows the full short id. */
 export function shortChangeId(changeId: string): string {
   return typeof changeId === 'string' ? changeId.slice(0, 8) : ''
 }
 
-/**
- * Format a count with the active locale's digit grouping.
- * @param value - the count.
- * @param [locale] - BCP 47 locale; browser default when omitted.
- * @returns the formatted number.
- */
+/** Format a count with the active locale's digit grouping. */
 export function formatCount(value: number, locale?: string): string {
   try {
     return new Intl.NumberFormat(locale).format(value)
@@ -127,8 +107,6 @@ const pluralRulesCache = new Map<string, Intl.PluralRules>()
  * plural key always matches the dictionary DSH will read. Regional variants of
  * a shipped language keep their full tag for `Intl.PluralRules` while clamping
  * to the primary dictionary's shipped categories.
- * @param locale - active BCP 47 locale tag.
- * @returns dictionary id and PluralRules tag.
  */
 function resolvePluralLocale(locale: string | undefined): { dict: string; tag: string } {
   if (typeof locale !== 'string') return { dict: 'en', tag: 'en' }
@@ -155,9 +133,6 @@ function pluralRulesFor(tag: string): Intl.PluralRules {
 /**
  * Pick the CLDR plural category for a count within the categories shipped by
  * the resolved dictionary.
- * @param count - the numeric count.
- * @param [locale] - active BCP 47 locale tag; defaults to `'en'`.
- * @returns plural category present in the dictionary.
  */
 export function pluralCategory(count: number, locale?: string): PluralCategory {
   const { dict, tag } = resolvePluralLocale(locale)
@@ -177,13 +152,7 @@ export function pluralCategory(count: number, locale?: string): PluralCategory {
   return allowed.includes(category) ? category : 'other'
 }
 
-/**
- * Resolve the pluralized dictionary key for a base key and numeric count.
- * @param baseKey - plural base key, e.g. `'detail.fileCount'`.
- * @param count - the numeric count.
- * @param [locale] - active BCP 47 locale tag.
- * @returns full dictionary key ending in a CLDR plural category.
- */
+/** Resolve the pluralized dictionary key for a base key and numeric count. */
 export function pluralKey(baseKey: string, count: number, locale?: string): string {
   return `${baseKey}.${pluralCategory(count, locale)}`
 }
@@ -191,12 +160,6 @@ export function pluralKey(baseKey: string, count: number, locale?: string): stri
 /**
  * Translate a pluralized count phrase, selecting the locale's plural form and
  * formatting `{count}` with the active locale's digit grouping.
- * @param t - the panel's translate function.
- * @param baseKey - plural base key, e.g. `'detail.fileCount'`.
- * @param count - the numeric count.
- * @param [locale] - active BCP 47 locale tag.
- * @param [vars] - additional template variables.
- * @returns localized, pluralized copy.
  */
 export function formatPlural(t: Translate, baseKey: string, count: number, locale?: string, vars?: Record<string, string>): string {
   const formatted = formatCount(count, locale)
@@ -204,12 +167,7 @@ export function formatPlural(t: Translate, baseKey: string, count: number, local
   return t(pluralKey(baseKey, count, locale), params)
 }
 
-/**
- * Format an instant as a date and a time.
- * @param ms - epoch milliseconds.
- * @param [locale] - BCP 47 locale; browser default when omitted.
- * @returns the localized instant.
- */
+/** Format an instant as a date and a time. */
 export function formatDateTime(ms: number, locale?: string): string {
   if (!Number.isFinite(ms)) return ''
   try {
@@ -234,10 +192,6 @@ function relativeUnit(seconds: number): [Intl.RelativeTimeFormatUnit, number] {
 /**
  * Format a commit time the way a history list reads it: relative while recent,
  * absolute once it leaves the last week.
- * @param ms - epoch milliseconds.
- * @param [now] - current time, for tests.
- * @param [locale] - BCP 47 locale.
- * @returns the short, stable time text.
  */
 export function formatCommitTime(ms: number, now = Date.now(), locale?: string): string {
   if (!Number.isFinite(ms)) return ''
@@ -253,11 +207,7 @@ export function formatCommitTime(ms: number, now = Date.now(), locale?: string):
   return formatDateTime(ms, locale)
 }
 
-/**
- * The number of changed lines a file row states, or nulls when unknown.
- * @param entry - one file entry.
- * @returns the counts.
- */
+/** The number of changed lines a file row states, or nulls when unknown. */
 export function lineCounts(entry: { added?: number; deleted?: number } | null | undefined): { added: number | null; deleted: number | null } {
   if (entry === null || entry === undefined) return { added: null, deleted: null }
   return {
@@ -337,12 +287,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'worktree-stale': 'error.worktreeStale',
 }
 
-/**
- * Localized text for one API failure, falling back to the Host message.
- * @param t - the panel's translate function.
- * @param error - the failure.
- * @returns browser-facing copy.
- */
+/** Localized text for one API failure, falling back to the Host message. */
 export function errorMessage(t: Translate, error: { code?: string; message?: string } | null | undefined): string {
   const key = error?.code === undefined ? undefined : ERROR_KEYS[error.code]
   if (key !== undefined) return t(key)
@@ -351,11 +296,6 @@ export function errorMessage(t: Translate, error: { code?: string; message?: str
 
 /**
  * Localized outcome of one sync, pull, pull-rebase, or push: what moved, and to or from which upstream.
- * @param t - the panel's translate function.
- * @param result - the sync answer.
- * @param [locale] - BCP 47 locale for the count.
- * @param [mode] - operation mode that ran.
- * @returns browser-facing copy.
  */
 export function syncMessage(
   t: Translate,
@@ -374,26 +314,13 @@ export function syncMessage(
   return t('sync.level', { upstream })
 }
 
-/**
- * Localized outcome of one branch switch: the branch now checked out.
- * @param t - the panel's translate function.
- * @param result - the switch answer.
- * @param requested - the branch the user picked, for a malformed answer.
- * @returns browser-facing copy.
- */
+/** Localized outcome of one branch switch: the branch now checked out. */
 export function switchMessage(t: Translate, result: { branch?: unknown } | null | undefined, requested: string): string {
   const branch = typeof result?.branch === 'string' && result.branch !== '' ? result.branch : requested
   return t('switch.done', { branch })
 }
 
-/**
- * Localized outcome of one branch action: what changed and where.
- * @param t - the panel's translate function.
- * @param action - the action that ran.
- * @param branch - the branch the user chose.
- * @param result - the Host answer.
- * @returns browser-facing copy.
- */
+/** Localized outcome of one branch action: what changed and where. */
 export function branchOpMessage(t: Translate, action: BranchOpAction, branch: string, result: BranchOpAnswer | null | undefined): string {
   const current = typeof result?.current === 'string' && result.current !== '' ? result.current : branch
   if (action === 'rename') {
@@ -434,14 +361,7 @@ export function branchOpMessage(t: Translate, action: BranchOpAction, branch: st
     : t('branch.pushed', { branch, upstream })
 }
 
-/**
- * Localized outcome of one tag action: what changed and where.
- * @param t - the panel's translate function.
- * @param action - the action that ran.
- * @param tag - the tag the user chose.
- * @param result - the Host answer.
- * @returns browser-facing copy.
- */
+/** Localized outcome of one tag action: what changed and where. */
 export function tagOpMessage(t: Translate, action: 'delete' | 'push', tag: string, result: { remote?: string; pushed?: boolean } | null | undefined): string {
   if (action === 'delete') return t('tag.deleted', { tag })
   const remote = typeof result?.remote === 'string' && result.remote !== '' ? result.remote : tag
@@ -457,14 +377,7 @@ const RESET_LABEL_KEYS: Readonly<Record<string, string>> = {
   hard: 'commit.resetHard',
 }
 
-/**
- * Localized outcome of one commit action: what changed and where.
- * @param t - the panel's translate function.
- * @param action - the action that ran.
- * @param target - the selected commit and optional new ref.
- * @param result - the Host answer.
- * @returns browser-facing copy.
- */
+/** Localized outcome of one commit action: what changed and where. */
 export function commitOpMessage(t: Translate, action: CommitMenuAction, target: { sha: string; name?: string }, result: CommitOpAnswer | null | undefined): string {
   const sha = shortSha(typeof result?.sha === 'string' && result.sha !== '' ? result.sha : target.sha)
   if (action === 'tag') {

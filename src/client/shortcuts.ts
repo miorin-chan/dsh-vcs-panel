@@ -54,8 +54,6 @@ export interface SessionListSnapshot {
  * Pick the Session whose main view is resident. DSH's runtime Session list
  * records view retention; the same rule is used by the Workspace shortcuts to
  * resolve "the current Session".
- * @param snapshot - Session list state.
- * @returns the retained Session id, or null when no main view is resident.
  */
 export function mainSessionId(snapshot: SessionListSnapshot | undefined): string | null {
   const rows = snapshot?.byId

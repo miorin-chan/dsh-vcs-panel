@@ -32,21 +32,14 @@ export const TAG_BUSY_KEYS: Readonly<Record<string, string>> = Object.freeze({
   push: 'tag.pushing',
 })
 
-/**
- * Look up one tag action's metadata by action id.
- * @param action - tag action id.
- * @returns its metadata, or undefined for an unknown id.
- */
+/** Look up one tag action's metadata by action id. */
 export function tagActionMeta(action: string): TagActionMeta | undefined {
   // Callers hold an action id from the list above; the lookup keeps the
   // unknown string they pass instead of widening the table to an index map.
   return TAG_ACTION_META[action as TagAction]
 }
 
-/**
- * Actions the menu offers for one tag, in display order.
- * @returns action ids.
- */
+/** Actions the menu offers for one tag, in display order. */
 export function tagActions(): TagAction[] {
   return ['delete', 'push']
 }

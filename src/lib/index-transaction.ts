@@ -78,11 +78,7 @@ interface IndexLocation {
   identity: string
 }
 
-/**
- * One stable staging-history error.
- * @param kind - which failure the caller hit.
- * @returns the route error.
- */
+/** One stable staging-history error. */
 export function stageHistoryError(kind: 'stale' | 'unavailable' | 'busy'): VcsError {
   const messages: Readonly<Record<'stale' | 'unavailable' | 'busy', string>> = {
     stale: 'The index or HEAD changed. Refresh the working tree and try again.',
@@ -92,11 +88,7 @@ export function stageHistoryError(kind: 'stale' | 'unavailable' | 'busy'): VcsEr
   return new VcsError(`stage-history-${kind}`, messages[kind])
 }
 
-/**
- * Stat one path, treating a missing path as absent rather than an error.
- * @param path - the path to stat.
- * @returns its bigint stat, or null when it does not exist.
- */
+/** Stat one path, treating a missing path as absent rather than an error. */
 function optionalStat(path: string): Promise<BigIntStats | null> {
   return lstat(path, { bigint: true }).catch(error => {
     if (errorCode(error) !== 'ENOENT') throw error
@@ -104,24 +96,12 @@ function optionalStat(path: string): Promise<BigIntStats | null> {
   })
 }
 
-/**
- * Whether two stats name the same file.
- * @param a - one stat.
- * @param b - another stat.
- * @returns true when both exist and share device and inode.
- */
+/** Whether two stats name the same file. */
 function sameFile(a: BigIntStats | null, b: BigIntStats | null): boolean {
   return a !== null && b !== null && a.ino === b.ino && a.dev === b.dev
 }
 
-/**
- * Run one command that reports a single-line answer.
- * @param git - command runner.
- * @param root - repository root.
- * @param args - command argv.
- * @param signal - cancellation.
- * @returns the answer without its trailing newline.
- */
+/** Run one command that reports a single-line answer. */
 async function onePath(git: IndexTransactionRunner, root: string, args: string[], signal: AbortSignal): Promise<string> {
   const result = await git.run(args, { cwd: root, signal, maxBytes: 64 * 1024 })
   if (result.exitCode !== 0 || result.lossy || !result.stdout.endsWith('\n')) throw stageHistoryError('unavailable')
@@ -131,9 +111,6 @@ async function onePath(git: IndexTransactionRunner, root: string, args: string[]
 /**
  * Read the linked worktree's backlink, verifying the handle still names the
  * file that was statted.
- * @param pointer - the open backlink.
- * @param info - the stat taken before opening.
- * @returns the path the backlink names.
  */
 async function readBacklink(pointer: FileHandle, info: BigIntStats): Promise<string> {
   try {
@@ -147,11 +124,6 @@ async function readBacklink(pointer: FileHandle, info: BigIntStats): Promise<str
 /**
  * Locate this worktree's Git metadata, refusing anything that would write
  * outside a checkout or a registered linked worktree.
- * @param ctx - Host context carrying `fs`.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the metadata directories and their identity.
  */
 async function indexLocation(
   ctx: Context,
@@ -193,13 +165,7 @@ async function indexLocation(
   return { dir, common, indexPath, identity: `${dir}\0${common}\0${adminStat.dev}:${adminStat.ino}` }
 }
 
-/**
- * Read HEAD as a symbolic ref and a resolved commit.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the ref and the commit id.
- */
+/** Read HEAD as a symbolic ref and a resolved commit. */
 async function readHead(git: IndexTransactionRunner, root: string, signal: AbortSignal): Promise<IndexHead> {
   const options = { cwd: root, signal, maxBytes: 64 * 1024 }
   const [symbolic, resolved] = await Promise.all([
@@ -216,21 +182,12 @@ async function readHead(git: IndexTransactionRunner, root: string, signal: Abort
   return { ref, oid }
 }
 
-/**
- * Whether two HEAD reads name the same state.
- * @param a - one read.
- * @param b - another read.
- * @returns true when both name the same ref and commit.
- */
+/** Whether two HEAD reads name the same state. */
 export function sameHead(a: IndexHead, b: IndexHead): boolean {
   return a.ref === b.ref && a.oid === b.oid
 }
 
-/**
- * Fingerprint the in-progress operations of one Git directory.
- * @param dir - the per-worktree Git directory.
- * @returns a string that changes whenever one operation starts or ends.
- */
+/** Fingerprint the in-progress operations of one Git directory. */
 async function operationState(dir: string): Promise<string> {
   const markers = await Promise.all(OPERATIONS.map(name => optionalStat(join(dir, name))))
   return markers.map(info => info === null ? '' : `${info.dev}:${info.ino}:${info.mtimeNs}:${info.ctimeNs}`).join(';')
@@ -238,14 +195,7 @@ async function operationState(dir: string): Promise<string> {
 
 const NO_OPERATION = ';'.repeat(OPERATIONS.length - 1)
 
-/**
- * Bind a Git runner to the transaction's scratch index.
- * @param git - the backend runner.
- * @param root - repository root.
- * @param location - the metadata directories the transaction writes.
- * @param indexPath - the scratch index file.
- * @returns the bound runner.
- */
+/** Bind a Git runner to the transaction's scratch index. */
 function transactionGit(
   git: GitRunner,
   root: string,
@@ -268,14 +218,7 @@ function transactionGit(
   }
 }
 
-/**
- * Read semantic entries, excluding the stat cache and process-local flags.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @param staging - whether conflicted entries may be listed.
- * @returns the entries by key.
- */
+/** Read semantic entries, excluding the stat cache and process-local flags. */
 async function readIndex(
   git: IndexTransactionRunner,
   root: string,
@@ -306,11 +249,7 @@ async function readIndex(
   return entries
 }
 
-/**
- * Whether the entries include a conflicted path.
- * @param entries - the index entries.
- * @returns true when any entry is at a merge stage.
- */
+/** Whether the entries include a conflicted path. */
 function hasConflicts(entries: Map<string, IndexEntry>): boolean {
   for (const entry of entries.values()) {
     if (entry.stage !== 0) return true
@@ -321,11 +260,6 @@ function hasConflicts(entries: Map<string, IndexEntry>): boolean {
 /**
  * Compare before/after a separate Git command. These observations never
  * authorize publication.
- * @param ctx - Host context carrying `fs`.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the state the index and HEAD are in.
  */
 export async function historyState(
   ctx: Context,
@@ -342,12 +276,7 @@ export async function historyState(
   return { identity, head, entries }
 }
 
-/**
- * Copy one open file into another, reporting cancellation.
- * @param source - the open source file.
- * @param destination - the open destination file.
- * @param signal - cancellation.
- */
+/** Copy one open file into another, reporting cancellation. */
 async function copyIndex(source: FileHandle, destination: FileHandle, signal: AbortSignal): Promise<void> {
   const buffer = Buffer.allocUnsafe(1024 * 1024)
   while (true) {
@@ -370,13 +299,7 @@ async function preserveIndexTimestamp(file: FileHandle, sourceStat: BigIntStats)
   await file.utimes(mtime, mtime)
 }
 
-/**
- * Snapshot the index into a scratch file.
- * @param indexPath - the real index file.
- * @param scratch - the scratch file to write.
- * @param signal - cancellation.
- * @returns the stat of the real index, or null when it does not exist yet.
- */
+/** Snapshot the index into a scratch file. */
 export async function snapshotIndex(
   indexPath: string,
   scratch: string,
@@ -401,22 +324,13 @@ export async function snapshotIndex(
   }
 }
 
-/**
- * Whether the index file is byte-for-byte the state the transaction saw.
- * @param before - the stat taken before the transaction.
- * @param after - the stat taken before publication.
- * @returns true when both stats describe the same unmodified file.
- */
+/** Whether the index file is byte-for-byte the state the transaction saw. */
 function unmodifiedIndex(before: BigIntStats | null, after: BigIntStats | null): boolean {
   if (before === null || after === null) return before === after
   return sameFile(before, after) && before.size === after.size && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs
 }
 
-/**
- * Remove one path, ignoring a path that is already absent.
- * @param path - the path to remove.
- * @param remove - the remover; `unlink` unless a directory is removed.
- */
+/** Remove one path, ignoring a path that is already absent. */
 async function removeIfPresent(
   path: string,
   remove: (path: string) => Promise<void> = unlink,
@@ -431,14 +345,6 @@ async function removeIfPresent(
 /**
  * Hold Git's native index lock across snapshot, validation, scratch Git writes
  * and publication.
- *
- * @param ctx - Host context carrying `fs` and `logger`.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @param run - the work to do inside the transaction.
- * @param options - whether a conflicted index may be used.
- * @returns whatever `run` returns.
  */
 export async function withIndexTransaction<T>(
   ctx: Context,

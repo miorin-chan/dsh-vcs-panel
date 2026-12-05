@@ -142,9 +142,6 @@ export const JJ_SNAPSHOT_TEMPLATE = 'commit_id'
  * writes the working-copy commit.
  */
 export class JujutsuRunner extends CommandRunner {
-  /**
-   * @param ctx - Host context carrying the subprocess capability.
-   */
   constructor(ctx: Context) {
     super(ctx, {
       command: 'jj',
@@ -157,21 +154,13 @@ export class JujutsuRunner extends CommandRunner {
   }
 }
 
-/**
- * Parse a timestamp Jujutsu formatted as epoch seconds.
- * @param value - the formatted value.
- * @returns epoch milliseconds, or NaN.
- */
+/** Parse a timestamp Jujutsu formatted as epoch seconds. */
 function seconds(value: unknown): number {
   if (typeof value !== 'string' || !/^-?\d+$/u.test(value)) return Number.NaN
   return Number(value) * 1000
 }
 
-/**
- * Parse the JSON strings Jujutsu's template language produces for a list.
- * @param values - the list of JSON strings.
- * @returns the decoded records, skipping any this version cannot read.
- */
+/** Parse the JSON strings Jujutsu's template language produces for a list. */
 function parseJsonList(values: unknown): JjRecord[] {
   if (!Array.isArray(values)) return []
   const parsed: JjRecord[] = []
@@ -193,8 +182,6 @@ function parseJsonList(values: unknown): JjRecord[] {
  * Local bookmarks and tags keep their names. Remote refs are written
  * `name@remote`, matching Jujutsu's own display, because two remotes may point
  * at the same commit.
- * @param record - one decoded commit record.
- * @returns the refs.
  */
 export function parseJjRefs(record: JjRecord): JjRef[] {
   const refs: JjRef[] = []
@@ -212,11 +199,7 @@ export function parseJjRefs(record: JjRecord): JjRef[] {
   return refs
 }
 
-/**
- * Parse one decoded commit record into a timeline node.
- * @param record - one decoded JSON object.
- * @returns the commit, or undefined for a malformed record.
- */
+/** Parse one decoded commit record into a timeline node. */
 export function parseJjCommit(record: unknown): JjCommit | undefined {
   if (!isRecord(record)) return undefined
   if (!isFullSha(record.sha)) return undefined
@@ -241,11 +224,7 @@ export function parseJjCommit(record: unknown): JjCommit | undefined {
   return commit
 }
 
-/**
- * Parse the per-file stats list a detail template emits.
- * @param values - the list of JSON strings.
- * @returns stats by target path.
- */
+/** Parse the per-file stats list a detail template emits. */
 export function parseJjStats(values: unknown): Map<string, JjStats> {
   const stats = new Map<string, JjStats>()
   for (const entry of parseJsonList(values)) {
@@ -259,11 +238,7 @@ export function parseJjStats(values: unknown): Map<string, JjStats> {
   return stats
 }
 
-/**
- * Parse one changed-file record.
- * @param record - one decoded JSON object.
- * @returns the entry, or undefined when malformed.
- */
+/** Parse one changed-file record. */
 export function parseJjEntry(record: unknown): JjEntry | undefined {
   if (!isRecord(record)) return undefined
   if (typeof record.path !== 'string' || record.path === '') return undefined
@@ -277,12 +252,7 @@ export function parseJjEntry(record: unknown): JjEntry | undefined {
   }
 }
 
-/**
- * Pair changed-file entries with their line counts.
- * @param entries - parsed entries.
- * @param stats - counts by target path.
- * @returns the view's FileEntry rows.
- */
+/** Pair changed-file entries with their line counts. */
 export function mergeJjFiles(entries: JjEntry[], stats: Map<string, JjStats>): FileEntry[] {
   return entries.map(entry => {
     const measured = stats.get(entry.path)
@@ -306,8 +276,6 @@ export function mergeJjFiles(entries: JjEntry[], stats: Map<string, JjStats>): F
  * The path is passed as its own argv element (no shell), so only the fileset's
  * string literal needs escaping. Backslashes and control characters were
  * already rejected by `validateRelPath`.
- * @param path - validated repository-relative path.
- * @returns the exact-path fileset.
  */
 export function jjFilePattern(path: string): string {
   return `file:"${path.replace(/"/gu, '\\"')}"`
@@ -320,18 +288,12 @@ export function jjFilePattern(path: string): string {
  * than a "Binary files differ" marker like git. Undecodable bytes arrive as
  * U+FFFD and a NUL byte survives decoding, so either means this is not text
  * the view can render.
- * @param text - the diff output.
- * @returns true when the comparison is binary.
  */
 export function isJjBinaryDiff(text: string): boolean {
   return text.includes('\u0000') || text.includes('\uFFFD') || isBinaryDiff(text)
 }
 
-/**
- * Split template output into decoded JSON records.
- * @param text - newline-separated JSON objects.
- * @returns the records.
- */
+/** Split template output into decoded JSON records. */
 export function parseJjRecords(text: string): JjRecord[] {
   return parseJsonList(text.split('\n').filter(line => line !== ''))
 }

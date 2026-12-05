@@ -132,10 +132,7 @@ export interface PreferredNodeStatus {
   } | null
 }
 
-/**
- * The state a fresh Session starts with.
- * @returns a new default state object.
- */
+/** The state a fresh Session starts with. */
 export function defaultState(): PanelState {
   return {
     repo: null,
@@ -202,11 +199,7 @@ function booleanKeys(value: unknown): Record<string, boolean> {
   return result
 }
 
-/**
- * Whether a value names a timeline node: a worktree, a commit, or a stash.
- * @param value - candidate node.
- * @returns true for a worktree token, stash token, or hexadecimal commit id.
- */
+/** Whether a value names a timeline node: a worktree, a commit, or a stash. */
 export function isNode(value: unknown): value is string {
   return value === WORKTREE
     || value === WORKING_COPY
@@ -218,8 +211,6 @@ export function isNode(value: unknown): value is string {
 /**
  * Normalize a reading position in the change tree: any row key plus the offset
  * below that row's top.
- * @param value - persisted value.
- * @returns the anchor or null.
  */
 function anchorOrNull(value: unknown): ReadingAnchor | null {
   if (!isRecord(value)) return null
@@ -229,11 +220,7 @@ function anchorOrNull(value: unknown): ReadingAnchor | null {
   return { key: stored.key, offset: stored.offset }
 }
 
-/**
- * Rebuild a persisted state, dropping anything this version does not accept.
- * @param raw - parsed storage value.
- * @returns a complete state.
- */
+/** Rebuild a persisted state, dropping anything this version does not accept. */
 export function sanitizeState(raw: unknown): PanelState {
   const state = defaultState()
   if (!isRecord(raw) || Array.isArray(raw)) return state
@@ -298,10 +285,6 @@ export function resolveTimelineScope(scope: TimelineScope, repositoryCount: numb
  * An explicit choice always wins. Otherwise the working tree decides: its own
  * node when it has changes (that is what is being worked on), the HEAD commit
  * when it is clean, and the working tree again when there is no commit yet.
- *
- * @param state - panel state.
- * @param status - the working-tree answer.
- * @returns the node to show, or null before the status answers.
  */
 export function preferredNode(
   state: Pick<PanelState, 'node' | 'nodeChosen'>,
@@ -322,11 +305,6 @@ export function preferredNode(
  * Reading position and fold choices describe one node's diff stream, and
  * commit-group folders belong to one commit, so they reset with the node.
  * Working-tree folders persist across nodes.
- *
- * @param state - current panel state.
- * @param node - the node to select.
- * @param chosen - whether the user picked it.
- * @returns the patch to merge into the state.
  */
 export function nodePatch(state: PanelState, node: string, chosen: boolean): Partial<PanelState> {
   if (state.node === node) return chosen === state.nodeChosen ? {} : { nodeChosen: chosen }
@@ -345,12 +323,7 @@ export function storageKey(sessionId: string): string {
   return `${KEY_PREFIX}${sessionId}`
 }
 
-/**
- * Read one Session's panel state.
- * @param sessionId - the Session whose panel is opening.
- * @param storage - sessionStorage-compatible store.
- * @returns the restored or default state.
- */
+/** Read one Session's panel state. */
 export function loadState(sessionId: string, storage: Storage | undefined = globalThis.sessionStorage): PanelState {
   try {
     const raw = storage?.getItem(storageKey(sessionId))
@@ -361,13 +334,7 @@ export function loadState(sessionId: string, storage: Storage | undefined = glob
   }
 }
 
-/**
- * Persist one Session's panel state.
- * @param sessionId - the Session the state belongs to.
- * @param state - the complete state to write.
- * @param storage - sessionStorage-compatible store.
- * @returns nothing.
- */
+/** Persist one Session's panel state. */
 export function saveState(sessionId: string, state: PanelState, storage: Storage | undefined = globalThis.sessionStorage): void {
   try {
     storage?.setItem(storageKey(sessionId), JSON.stringify(state))

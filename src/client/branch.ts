@@ -62,22 +62,14 @@ export const BRANCH_BUSY_KEYS: Readonly<Record<string, string>> = Object.freeze(
   'pull-remote': 'branch.pulling',
 })
 
-/**
- * Look up one branch action's metadata by action id.
- * @param action - branch, remote-branch, or tag action id.
- * @returns its metadata, or undefined for an unknown id.
- */
+/** Look up one branch action's metadata by action id. */
 export function branchActionMeta(action: string): BranchActionMeta | undefined {
   // Callers hold an action id from one of the lists above; the lookup keeps
   // the unknown string they pass instead of widening the table to an index map.
   return BRANCH_ACTION_META[action as BranchMenuAction]
 }
 
-/**
- * Actions the menu offers for one branch, in display order.
- * @param target - the branch and the checked-out branch.
- * @returns action ids.
- */
+/** Actions the menu offers for one branch, in display order. */
 export function branchActions({ current, currentBranch }: { current: boolean; currentBranch: string | null }): BranchAction[] {
   if (current) return ['rename', 'push']
   const actions: BranchAction[] = ['checkout', 'rename', 'delete']
@@ -92,9 +84,6 @@ export function branchActions({ current, currentBranch }: { current: boolean; cu
  * Checkout and deleting the remote branch always apply. Merge and pull move
  * the checked-out branch, so they only appear while a named branch is checked
  * out; a detached HEAD has no "current branch" to receive them.
- *
- * @param target - the checked-out branch.
- * @returns action ids.
  */
 export function remoteBranchActions({ currentBranch }: { currentBranch: string | null }): RemoteBranchAction[] {
   const actions: RemoteBranchAction[] = ['checkout-remote', 'delete-remote']
@@ -102,11 +91,7 @@ export function remoteBranchActions({ currentBranch }: { currentBranch: string |
   return actions
 }
 
-/**
- * Whether an action removes a ref and is styled as destructive.
- * @param action - branch, remote-branch, or tag action id.
- * @returns whether it is destructive.
- */
+/** Whether an action removes a ref and is styled as destructive. */
 export function isDestructiveAction(action: string): boolean {
   return branchActionMeta(action)?.destructive === true
 }

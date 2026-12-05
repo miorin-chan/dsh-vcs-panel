@@ -37,9 +37,6 @@ const INPUT_SHA = /^[0-9a-fA-F]{7,64}$/u
  * Rejects absolute paths, backslashes, empty segments, `.` and `..` segments,
  * a leading `-`, and control characters or NUL. The result is POSIX-shaped:
  * git always reports repository paths with `/`, whatever the host separator is.
- *
- * @param value - the requested path.
- * @returns the accepted path, or undefined.
  */
 export function validateRelPath(value: unknown): string | undefined {
   if (typeof value !== 'string' || value === '') return undefined
@@ -58,29 +55,18 @@ export function validateRelPath(value: unknown): string | undefined {
  * `"."` names the session root itself, which is how a preference can address
  * the repository the Session opens in. Every other value is a resource path
  * below that root.
- *
- * @param value - the requested repository path.
- * @returns the accepted path, or undefined.
  */
 export function validateRepoPath(value: unknown): string | undefined {
   return value === '.' ? '.' : validateRelPath(value)
 }
 
-/**
- * Accept one abbreviated or full commit id.
- * @param value - the requested id.
- * @returns the lower-cased id, or undefined.
- */
+/** Accept one abbreviated or full commit id. */
 export function validateSha(value: unknown): string | undefined {
   if (typeof value !== 'string' || !INPUT_SHA.test(value)) return undefined
   return value.toLowerCase()
 }
 
-/**
- * Whether a string is a full object id, as git prints one.
- * @param value - the value to check.
- * @returns true for 40 or 64 hex characters.
- */
+/** Whether a string is a full object id, as git prints one. */
 export function isFullSha(value: unknown): value is string {
   return typeof value === 'string' && FULL_SHA.test(value)
 }
@@ -90,10 +76,6 @@ export function isFullSha(value: unknown): value is string {
  *
  * Both sides name absolute directories; the comparison folds separators and a
  * trailing separator, and folds case only where the platform does.
- *
- * @param a - one absolute path.
- * @param b - another absolute path.
- * @returns true when both name the same directory.
  */
 export function sameRepoPath(a: string, b: string): boolean {
   const fold = (value: string) => resolvePath(value, '.').replace(/[\\/]+$/, '')
@@ -106,11 +88,7 @@ export function literalPathspec(path: string): string {
   return `:(literal)${path}`
 }
 
-/**
- * The last segment of an absolute directory path, for the repository selector.
- * @param path - absolute repository root.
- * @returns its directory name.
- */
+/** The last segment of an absolute directory path, for the repository selector. */
 export function repositoryName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, '')
   const name = trimmed.split(/[\\/]/).pop()

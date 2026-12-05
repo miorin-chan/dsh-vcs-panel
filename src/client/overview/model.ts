@@ -77,25 +77,14 @@ function inside(path: string, parent: string): boolean {
   return path !== parent && path.startsWith(parent.endsWith('/') ? parent : `${parent}/`)
 }
 
-/**
- * A path relative to the session directory.
- * @param path - absolute path.
- * @param cwd - absolute session directory.
- * @returns the relative path, `.` for the directory itself, or the path unchanged outside it.
- */
+/** A path relative to the session directory. */
 export function relativeTo(path: string, cwd: string | null | undefined): string {
   if (cwd === null || cwd === undefined || cwd === '') return path
   if (path === cwd) return '.'
   return inside(path, cwd) ? path.slice(cwd.length + (cwd.endsWith('/') ? 0 : 1)) : path
 }
 
-/**
- * A checkout path as its repository's rows print it.
- * @param path - absolute checkout path.
- * @param repo - absolute repository root.
- * @param cwd - absolute session directory.
- * @returns the path relative to the repository when inside it, else to the session.
- */
+/** A checkout path as its repository's rows print it. */
 export function checkoutLabel(path: string, repo: string, cwd: string | null | undefined): string {
   if (path === repo) return '.'
   return inside(path, repo) ? path.slice(repo.length + 1) : relativeTo(path, cwd)
@@ -142,10 +131,6 @@ export function byAttention(first: RepositoryView, second: RepositoryView): numb
 /**
  * The element under `root` whose `data-*` attribute equals `value`. Pointer ids
  * hold control characters a CSS selector cannot carry, so this compares values.
- * @param root - where to look.
- * @param attribute - the full attribute name.
- * @param value - the value to match.
- * @returns the element, or null.
  */
 export function elementWithData(root: ParentNode | null | undefined, attribute: string, value: string): HTMLElement | null {
   for (const element of root?.querySelectorAll<HTMLElement>(`[${attribute}]`) ?? []) {
@@ -159,12 +144,7 @@ export function pointerId(repo: string, kind: OverviewPointerKind, name: string)
   return `${repo}\u0000${kind}\u0000${name}`
 }
 
-/**
- * Derive one repository's view.
- * @param repository - the Host's overview of it.
- * @param cwd - absolute session directory.
- * @returns the view with its ranked pointers.
- */
+/** Derive one repository's view. */
 export function repositoryView(repository: OverviewRepository, cwd: string | null | undefined): RepositoryView {
   const relativePath = relativeTo(repository.path, cwd)
   const bookmarks = repository.vcs === 'jujutsu'
@@ -246,11 +226,7 @@ export function repositoryView(repository: OverviewRepository, cwd: string | nul
   }
 }
 
-/**
- * Count the listed pointers of each filter across repositories.
- * @param repositories - the views to count.
- * @returns the count for every filter.
- */
+/** Count the listed pointers of each filter across repositories. */
 export function filterCounts(repositories: readonly RepositoryView[]): Record<FilterId, number> {
   return Object.fromEntries(FILTERS.map(filter => [
     filter,
@@ -274,11 +250,7 @@ export interface Headline {
   behind?: number
 }
 
-/**
- * The headline of one pointer row: what matters most about it.
- * @param pointer - the pointer.
- * @returns a locale key and its counts.
- */
+/** The headline of one pointer row: what matters most about it. */
 export function headline(pointer: PointerView): Headline {
   switch (pointer.state) {
     case 'unsaved': return { key: 'overview.metric.unsaved', count: pointer.occupant?.dirty ?? 0 }
@@ -297,9 +269,6 @@ export function headline(pointer: PointerView): Headline {
  * The gauge around a pointer's base: behind to the left, ahead to the right,
  * with the part only this machine has drawn in the unique color. Widths are
  * logarithmic so 1 and 66 both read.
- * @param pointer - the pointer.
- * @param half - pixels on each side of the base.
- * @returns the three segment widths.
  */
 export function gauge(pointer: PointerView, half = 29): { behind: number, published: number, unique: number } {
   const width = (count: number) => (Math.log10(1 + count) / Math.log10(301)) * half
@@ -360,11 +329,7 @@ export interface Skeleton {
   unplaced: PointerView[]
 }
 
-/**
- * Lay out lanes for commits listed newest first; the first parent keeps the lane.
- * @param commits - rows with their parents among the rows.
- * @returns one step per row.
- */
+/** Lay out lanes for commits listed newest first; the first parent keeps the lane. */
 export function layoutLanes(commits: readonly SkeletonCommit[]): LaneStep[] {
   const active: Array<string | null> = []
   return commits.map(commit => {
@@ -403,10 +368,6 @@ export function layoutLanes(commits: readonly SkeletonCommit[]): LaneStep[] {
  * fork points between them: a commit stays when two or more first-parent lines
  * through it lead to pointers. Runs of commits between kept rows become a count,
  * and consecutive rows holding only tags fold into one.
- * @param commits - loaded history, newest first, as the timeline reads it.
- * @param pointers - the repository's pointers; remote branches level with their local branch are drawn as its shadow.
- * @param tags - tags with the commit each names.
- * @returns the skeleton.
  */
 export function buildSkeleton(
   commits: readonly SkeletonCommit[],
@@ -497,21 +458,12 @@ export interface TraversalColumn {
 /**
  * The pointers state traversal visits for one filter: columns left to right,
  * each column top to bottom.
- * @param columns - the columns in display order.
- * @param filter - the state button.
- * @returns the matching pointers in order.
  */
 export function traversal(columns: readonly TraversalColumn[], filter: FilterId): PointerView[] {
   return columns.flatMap(column => column.pointers.filter(pointer => matchesFilter(pointer, filter)))
 }
 
-/**
- * The next position of a traversal.
- * @param length - hits in the traversal.
- * @param index - current position, or -1 before the first step.
- * @param direction - 1 forward, -1 backward.
- * @returns the next position, wrapping at both ends.
- */
+/** The next position of a traversal. */
 export function stepIndex(length: number, index: number, direction: 1 | -1): number {
   if (length === 0) return -1
   if (index < 0) return direction > 0 ? 0 : length - 1
@@ -528,8 +480,6 @@ export function columnOrder(skeleton: Skeleton | null, repository: RepositoryVie
 /**
  * The node the timeline selects for a pointer: its checkout's working tree when
  * it has unsaved changes, the stash node, or the commit it names.
- * @param pointer - the pointer.
- * @returns the commit id or the checkout to select.
  */
 export function pointerTarget(pointer: PointerView): { commit: string } | { worktree: string } | { stash: string } {
   if (pointer.kind === 'stash') return { stash: stashNode(pointer.sha) }

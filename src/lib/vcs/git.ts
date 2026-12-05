@@ -120,14 +120,7 @@ function caughtText(error: unknown): string {
   return `${errorCode(error) ?? ''} ${errorMessage(error)}`
 }
 
-/**
- * Ask which of a directory's direct children git ignores, in one batch.
- * @param git - command runner.
- * @param root - repository root.
- * @param paths - repository-relative child paths.
- * @param signal - cancellation.
- * @returns the ignored paths.
- */
+/** Ask which of a directory's direct children git ignores, in one batch. */
 async function ignoredPaths(
   git: GitRunner,
   root: string,
@@ -157,9 +150,6 @@ export class GitBackend {
   /** In-memory staging history for this backend's lifetime. */
   declare readonly stageHistory: StageHistory
 
-  /**
-   * @param ctx - Host context carrying `fs` and `subprocess`.
-   */
   constructor(ctx: Context) {
     this.ctx = ctx
     this.git = new GitRunner(ctx)
@@ -174,12 +164,7 @@ export class GitBackend {
     return GIT_CAPABILITIES
   }
 
-  /**
-   * The installed Git release; an unreadable answer is asked again next time.
-   * @param cwd - any directory to run in.
-   * @param signal - cancellation.
-   * @returns the release, or null when unreadable.
-   */
+  /** The installed Git release; an unreadable answer is asked again next time. */
   async version(cwd: string, signal: AbortSignal): Promise<GitVersion | null> {
     if (this.#version !== undefined) return this.#version
     const version = await readGitVersion(this.git, cwd, signal)
@@ -187,24 +172,13 @@ export class GitBackend {
     return version
   }
 
-  /**
-   * One repository's pointers, bases, and occupancy for the overview.
-   * @param root - repository root.
-   * @param options - whether discovery lists it, the shared status bound, and cancellation.
-   * @returns the overview.
-   */
+  /** One repository's pointers, bases, and occupancy for the overview. */
   async overview(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository> {
     const version = await this.version(root, options.signal)
     return readGitOverview({ ctx: this.ctx, git: this.git, root, version, ...options })
   }
 
-  /**
-   * Repositories under the session directory that discovery does not list.
-   * @param cwd - canonical session directory.
-   * @param listed - common directories and roots already listed.
-   * @param signal - cancellation.
-   * @returns the roots found.
-   */
+  /** Repositories under the session directory that discovery does not list. */
   unlisted(cwd: string, listed: { commons: readonly string[], roots: readonly string[] }, signal: AbortSignal): Promise<UnlistedRoots> {
     return findUnlistedRepositories(this.ctx, this.git, cwd, listed, signal)
   }
@@ -254,23 +228,14 @@ export class GitBackend {
     return removeGitWorktree(this.ctx, this.git, root, tree, signal, recheck, changed)
   }
 
-  /**
-   * Fail with `vcs-missing` when this host has no git.
-   * @param signal - cancellation.
-   * @returns nothing; rejects when git is missing.
-   */
+  /** Fail with `vcs-missing` when this host has no git. */
   async require(signal: AbortSignal): Promise<void> {
     if (await this.git.resolve(signal) === null) {
       throw new VcsError('vcs-missing', 'git is not available on this host.')
     }
   }
 
-  /**
-   * Read-only head identity without scanning the working tree or index.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns the head identity, or null when git cannot report one.
-   */
+  /** Read-only head identity without scanning the working tree or index. */
   async head(root: string, signal: AbortSignal): Promise<VcsHead | null> {
     if (await this.git.resolve(signal) === null) return null
     const [symbolic, verified] = await Promise.all([
@@ -284,12 +249,7 @@ export class GitBackend {
     return hasCommit ? { kind: 'detached' } : null
   }
 
-  /**
-   * Working-tree status and the three file groups.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns branch, groups, totals, and the default node.
-   */
+  /** Working-tree status and the three file groups. */
   async status(root: string, signal: AbortSignal): Promise<VcsStatus> {
     const statusResult = await this.git.run(
       ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=normal'],
@@ -400,13 +360,7 @@ export class GitBackend {
     }
   }
 
-  /**
-   * Direct children of one untracked directory.
-   * @param root - repository root.
-   * @param raw - the directory path, slash-suffixed.
-   * @param signal - cancellation.
-   * @returns the listing.
-   */
+  /** Direct children of one untracked directory. */
   async untracked(root: string, raw: unknown, signal: AbortSignal): Promise<UntrackedListing> {
     if (typeof raw !== 'string' || !raw.endsWith('/')) {
       throw badRequest('path must be a directory path ending with /.')
@@ -454,11 +408,6 @@ export class GitBackend {
    * The id is hexadecimal and resolved to a full commit before it is used in
    * any further argv, so a request value never becomes an option or a revision
    * expression beyond `rev-parse --verify`.
-   *
-   * @param rawRev - the request value.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns the two commits to compare.
    */
   async resolveDiffCommit(rawRev: unknown, root: string, signal: AbortSignal): Promise<{ from: string, to: string }> {
     const to = await requireCommit(this.git, root, rawRev, signal, 'rev')
@@ -476,17 +425,7 @@ export class GitBackend {
     return { from: parents.length > 0 ? parents[0] : EMPTY_TREE, to }
   }
 
-  /**
-   * Ask whether git's numstat calls the requested comparison binary.
-   * @param root - repository root.
-   * @param scope - the comparison.
-   * @param range - commit range when scope is commit.
-   * @param paths - pathspec arguments.
-   * @param rel - repository-relative file path.
-   * @param signal - cancellation.
-   * @param git - command runner.
-   * @returns true when the comparison is binary.
-   */
+  /** Ask whether git's numstat calls the requested comparison binary. */
   async binaryFromNumstat(
     root: string,
     scope: string,
@@ -506,14 +445,7 @@ export class GitBackend {
     return parseNumstat(result.stdout).get(rel)?.binary === true
   }
 
-  /**
-   * Confirm that a path is present on the commit side of a commit comparison.
-   * @param root - repository root.
-   * @param rev - full commit id.
-   * @param rel - repository-relative file path.
-   * @param signal - cancellation.
-   * @returns the object type.
-   */
+  /** Confirm that a path is present on the commit side of a commit comparison. */
   async commitPathType(
     root: string,
     rev: string,
@@ -526,14 +458,7 @@ export class GitBackend {
     return type === 'blob' || type === 'tree' ? type : 'absent'
   }
 
-  /**
-   * Confirm that a path is tracked in the index.
-   * @param root - repository root.
-   * @param rel - repository-relative file path.
-   * @param signal - cancellation.
-   * @param git - command runner.
-   * @returns true when the index knows the path.
-   */
+  /** Confirm that a path is tracked in the index. */
   async trackedInIndex(
     root: string,
     rel: string,
@@ -548,16 +473,7 @@ export class GitBackend {
     return result.stdout !== ''
   }
 
-  /**
-   * Present one untracked file as a wholly new text or binary file.
-   * @param root - repository root.
-   * @param rel - repository-relative file path.
-   * @param target - resolved filesystem target.
-   * @param signal - cancellation.
-   * @param allowStaging - whether the worktree accepts index writes.
-   * @param git - command runner.
-   * @returns the comparison answer.
-   */
+  /** Present one untracked file as a wholly new text or binary file. */
   async untrackedDiff(
     root: string,
     rel: string,
@@ -629,13 +545,7 @@ export class GitBackend {
     return patch
   }
 
-  /**
-   * One file comparison, plus whether its lines can be staged.
-   * @param root - repository root.
-   * @param target - comparison target.
-   * @param signal - cancellation.
-   * @returns the comparison state.
-   */
+  /** One file comparison, plus whether its lines can be staged. */
   async diff(root: string, target: DiffTarget, signal: AbortSignal): Promise<DiffAnswer> {
     const result = await this.#readDiff(root, target, signal)
     if (result.kind !== 'text') return result
@@ -702,14 +612,7 @@ export class GitBackend {
     return { paths: file.paths }
   }
 
-  /**
-   * One file comparison.
-   * @param root - repository root.
-   * @param target - comparison target.
-   * @param signal - cancellation.
-   * @param git - command runner.
-   * @returns the comparison state.
-   */
+  /** One file comparison. */
   async #readDiff(
     root: string,
     target: DiffTarget,
@@ -814,13 +717,7 @@ export class GitBackend {
     return { kind: 'text', path: rel, ...comparison, ...(indexOid === undefined ? {} : { indexOid }), stagingPatch }
   }
 
-  /**
-   * One page of commits.
-   * @param root - repository root.
-   * @param page - page and Host-resolved tips.
-   * @param signal - cancellation.
-   * @returns the page.
-   */
+  /** One page of commits. */
   async log(root: string, page: LogPage, signal: AbortSignal): Promise<LogPageAnswer> {
     const { ref, limit, skip } = page
 
@@ -878,13 +775,7 @@ export class GitBackend {
       : parsed
   }
 
-  /**
-   * One commit's metadata and changed files.
-   * @param root - repository root.
-   * @param rawSha - full or abbreviated commit id.
-   * @param signal - cancellation.
-   * @returns the commit.
-   */
+  /** One commit's metadata and changed files. */
   async commit(root: string, rawSha: unknown, signal: AbortSignal): Promise<CommitAnswer> {
     const full = await requireCommit(this.git, root, rawSha, signal)
 
@@ -958,10 +849,6 @@ export class GitBackend {
    * create a local branch, which is a decision the panel leaves to the
    * terminal. A name that begins with `-` is refused by the route before it
    * gets here, so every listed name is safe as a positional argument.
-   *
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns the listing.
    */
   async branches(root: string, signal: AbortSignal): Promise<BranchListing> {
     const result = await this.git.run(
@@ -999,11 +886,6 @@ export class GitBackend {
    * Git itself decides whether the working tree can carry over: a switch that
    * would overwrite local or untracked changes is refused, and the panel
    * reports why instead of stashing, discarding, or retrying with `--force`.
-   *
-   * @param root - repository root.
-   * @param branch - a name already validated by the route.
-   * @param signal - cancellation.
-   * @returns the checked-out branch.
    */
   async switchBranch(root: string, branch: string, signal: AbortSignal): Promise<{ branch: string }> {
     const target = await requireLocalBranch(this.git, root, branch, signal)
@@ -1026,45 +908,22 @@ export class GitBackend {
     return { branch }
   }
 
-  /**
-   * Dispatch one local or remote branch action; see `../branch-ops.js`.
-   * @param root - repository root.
-   * @param request - validated branch action payload.
-   * @param signal - cancellation.
-   * @returns the action outcome.
-   */
+  /** Dispatch one local or remote branch action; see `../branch-ops.js`. */
   branchOp(root: string, request: GitBranchRequest, signal: AbortSignal): Promise<GitBranchOpResult> {
     return runGitBranchOp(this.git, root, request, signal)
   }
 
-  /**
-   * The remotes a tag can be pushed to.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns the listing.
-   */
+  /** The remotes a tag can be pushed to. */
   remotes(root: string, signal: AbortSignal): Promise<RemoteListing> {
     return listGitRemotes(this.git, root, signal)
   }
 
-  /**
-   * Dispatch one tag action; see `../tag-ops.js`.
-   * @param root - repository root.
-   * @param request - validated tag action payload.
-   * @param signal - cancellation.
-   * @returns the action outcome.
-   */
+  /** Dispatch one tag action; see `../tag-ops.js`. */
   tagOp(root: string, request: GitTagRequest, signal: AbortSignal): Promise<GitTagOpResult> {
     return runGitTagOp(this.git, root, request, signal)
   }
 
-  /**
-   * Dispatch one commit action; see `../commit-ops.js`.
-   * @param root - repository root.
-   * @param request - validated commit action payload.
-   * @param signal - cancellation.
-   * @returns the action outcome.
-   */
+  /** Dispatch one commit action; see `../commit-ops.js`. */
   commitOp(root: string, request: GitCommitRequest, signal: AbortSignal): Promise<GitCommitOpResult> {
     return runGitCommitOp(this.git, root, request, signal)
   }
@@ -1082,12 +941,7 @@ export class GitBackend {
     return runStashOp(this.ctx, this.git, root, request, signal)
   }
 
-  /**
-   * Sync the checked-out branch with its upstream; see `../sync.js`.
-   * @param root - repository root.
-   * @param signal - cancellation.
-   * @returns what moved.
-   */
+  /** Sync the checked-out branch with its upstream; see `../sync.js`. */
   async sync(root: string, signal: AbortSignal, onFetch?: (remote: string) => void, mode: SyncMode = 'sync'): Promise<SyncAnswer> {
     return syncGitBranch(this.git, root, signal, onFetch, mode)
   }

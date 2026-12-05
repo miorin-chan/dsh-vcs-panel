@@ -27,8 +27,6 @@ export interface GitBranchIconProps {
  * The git-branch glyph, drawn inline so the bundle needs no icon package. The
  * Sidebar guide entry draws the same glyph; `size` and `className` let each
  * surface supply its own box.
- * @param props - drawn size and class.
- * @returns the glyph.
  */
 export function GitBranchIcon({ size = 16, className }: GitBranchIconProps) {
   return (
@@ -121,11 +119,7 @@ export interface TurnTailChangesProps {
   onOpen: () => void
 }
 
-/**
- * Render the VCS banner at the end of a Turn.
- * @param props - Turn Location, per-turn summary, localized copy, and the view opener.
- * @returns the banner, or null when the Turn made no net changes.
- */
+/** Render the VCS banner at the end of a Turn. */
 export function TurnTailChanges({ turn, summary = null, locale, t, onOpen }: TurnTailChangesProps) {
   if (!turnChangedFiles(turn)) return null
   const counts = countsOf(summary)

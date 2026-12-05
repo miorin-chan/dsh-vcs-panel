@@ -62,12 +62,7 @@ function mergeRepository(data: OverviewData, line: RepositoryLine): OverviewData
   return { ...data, repositories, failures }
 }
 
-/**
- * Read and keep the overview.
- * @param api - the Session's API.
- * @param options - when to read.
- * @returns the data so far.
- */
+/** Read and keep the overview. */
 export function useOverview(api: Api, { active, reloadKey, repo, repoKey, fetchUpdates }: UseOverviewOptions): OverviewData {
   const [data, setData] = useState<OverviewData>(EMPTY)
   // The full read that finished last, and the current repository's key when it started.

@@ -43,23 +43,14 @@ export class ViewErrorBoundary extends Component<ViewErrorBoundaryProps, ViewErr
     this.state = { failed: false, message: '' }
   }
 
-  /**
-   * Switch to the fallback for the next render.
-   * @param error - the thrown value.
-   * @returns the next state.
-   */
+  /** Switch to the fallback for the next render. */
   static getDerivedStateFromError(error: unknown): ViewErrorBoundaryState {
     // The one-line message is shown in the fallback; the full record is
     // written by componentDidCatch.
     return { failed: true, message: thrownMessage(error) }
   }
 
-  /**
-   * Persist the failure for a later look at the session.
-   * @param error - the thrown value.
-   * @param info - React's error info.
-   * @returns void
-   */
+  /** Persist the failure for a later look at the session. */
   componentDidCatch(error: unknown, info: { componentStack?: string }): void {
     recordCrash(globalThis.sessionStorage, error, info)
   }

@@ -117,12 +117,7 @@ export function stagingUnsupported(): VcsError {
   return new VcsError('staging-unsupported', 'This change cannot be staged or unstaged with the selected operation.')
 }
 
-/**
- * Restrict patch construction to one regular file with no metadata changes.
- * @param raw - one `git diff` output.
- * @param target - the comparison the patch was requested for.
- * @returns the restricted patch, or undefined when the diff is not one regular file.
- */
+/** Restrict patch construction to one regular file with no metadata changes. */
 export function readStagingPatch(
   raw: string,
   { scope, path }: { scope: StagingScope; path: string },
@@ -168,15 +163,7 @@ export function readStagingPatch(
   }
 }
 
-/**
- * Anchor the patch at both ends so Git checks the full preimage under its index lock.
- * @param git - command runner.
- * @param root - repository root.
- * @param target - the file and its selected lines.
- * @param patch - the comparison patch.
- * @param signal - cancellation.
- * @returns the patch text to hand Git.
- */
+/** Anchor the patch at both ends so Git checks the full preimage under its index lock. */
 export async function selectedIndexPatch(
   git: IndexTransactionRunner,
   root: string,
@@ -234,12 +221,7 @@ export async function selectedIndexPatch(
   return body.join('\n')
 }
 
-/**
- * Append one side of the patch, marking a final line without a newline.
- * @param body - the patch lines built so far.
- * @param prefix - the side's `+` or `-`.
- * @param lines - the side's lines.
- */
+/** Append one side of the patch, marking a final line without a newline. */
 function appendPatchLines(body: string[], prefix: string, lines: IndexedLine[]): void {
   for (const [index, line] of lines.entries()) {
     body.push(`${prefix}${line.text}`)
@@ -247,14 +229,7 @@ function appendPatchLines(body: string[], prefix: string, lines: IndexedLine[]):
   }
 }
 
-/**
- * Whether the index blob a patch starts from is small enough to reproduce.
- * @param git - command runner.
- * @param root - repository root.
- * @param patch - the comparison patch.
- * @param signal - cancellation.
- * @returns true when the source fits the comparison limit.
- */
+/** Whether the index blob a patch starts from is small enough to reproduce. */
 export async function stagingSourceFits(
   git: IndexTransactionRunner,
   root: string,
@@ -266,14 +241,7 @@ export async function stagingSourceFits(
   return size.exitCode === 0 && /^\d+\n?$/u.test(size.stdout) && Number(size.stdout) <= DIFF_MAX_BYTES
 }
 
-/**
- * Read the blob one patch starts from, line by line.
- * @param git - command runner.
- * @param root - repository root.
- * @param oid - the blob id, or null when the file is created.
- * @param signal - cancellation.
- * @returns the blob's lines.
- */
+/** Read the blob one patch starts from, line by line. */
 async function readIndexSource(
   git: IndexTransactionRunner,
   root: string,
@@ -386,8 +354,6 @@ export async function requireStagingFiles(
 /**
  * The deepest directory containing every path, with a trailing slash, or the
  * empty string at the repository root.
- * @param paths - repository-relative file paths.
- * @returns the common directory.
  */
 export function commonDirectory(paths: string[]): string {
   const [first, ...rest] = paths.map(path => path.split('/').slice(0, -1))
@@ -401,14 +367,7 @@ export function commonDirectory(paths: string[]): string {
   return length === 0 ? '' : `${first.slice(0, length).join('/')}/`
 }
 
-/**
- * Stage exact paths or restore their entries from HEAD, including unborn branches.
- * @param git - command runner.
- * @param root - repository root.
- * @param scope - which side the write targets.
- * @param target - the resolved branch and paths.
- * @param signal - cancellation.
- */
+/** Stage exact paths or restore their entries from HEAD, including unborn branches. */
 export async function updateIndexFiles(
   git: IndexTransactionRunner,
   root: string,
@@ -460,14 +419,7 @@ export async function updateIndexFiles(
   return writeIndex(git, root, ['update-index', '-z', '--index-info'], signal, records.join(''))
 }
 
-/**
- * Read the current index records for one selection of paths.
- * @param git - command runner.
- * @param root - repository root.
- * @param paths - the repository-relative paths.
- * @param signal - cancellation.
- * @returns the raw `ls-files --stage` output.
- */
+/** Read the current index records for one selection of paths. */
 async function indexSelection(
   git: IndexTransactionRunner,
   root: string,
@@ -487,25 +439,12 @@ async function indexSelection(
   return result.stdout
 }
 
-/**
- * Apply one patch to the index only.
- * @param git - command runner.
- * @param root - repository root.
- * @param patch - the patch text.
- * @param signal - cancellation.
- */
+/** Apply one patch to the index only. */
 export function applyIndexPatch(git: IndexTransactionRunner, root: string, patch: string, signal: AbortSignal): Promise<void> {
   return writeIndex(git, root, ['-c', 'apply.ignoreWhitespace=no', 'apply', '--cached', '--whitespace=nowarn', '-'], signal, patch)
 }
 
-/**
- * Run one index write under the transaction's fixed safety flags.
- * @param git - command runner.
- * @param root - repository root.
- * @param args - command argv.
- * @param signal - cancellation.
- * @param stdin - the complete standard input.
- */
+/** Run one index write under the transaction's fixed safety flags. */
 async function writeIndex(
   git: IndexTransactionRunner,
   root: string,

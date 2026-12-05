@@ -92,8 +92,6 @@ export interface PorcelainPushTarget {
 /**
  * Reduce a failed command's stderr to a short diagnostic safe for the Host
  * log: the last few lines, with any URL credentials removed.
- * @param stderr - the captured stderr tail.
- * @returns the diagnostic.
  */
 export function redactDetail(stderr: string): string {
   return stderr
@@ -105,14 +103,7 @@ export function redactDetail(stderr: string): string {
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/giu, '$1***@')
 }
 
-/**
- * Read safe configured remote names in git's own order.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @param options - failure mapping.
- * @returns safe remote names.
- */
+/** Read safe configured remote names in git's own order. */
 async function readSafeRemotes(
   git: GitRunner,
   root: string,
@@ -130,13 +121,7 @@ async function readSafeRemotes(
     .filter(name => name !== '' && SAFE_REMOTE.test(name) && !UNSAFE_NAME.test(name))
 }
 
-/**
- * List the remotes this repository has configured, capped at {@link REMOTE_MAX}.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns the listing.
- */
+/** List the remotes this repository has configured, capped at {@link REMOTE_MAX}. */
 export async function listGitRemotes(
   git: GitRunner,
   root: string,
@@ -150,10 +135,6 @@ export async function listGitRemotes(
 /**
  * Configured remote names, longest first so `origin/feature` wins over an
  * `origin` remote when a remote-tracking ref is split.
- * @param git - command runner.
- * @param root - repository root.
- * @param signal - cancellation.
- * @returns safe remote names.
  */
 export async function remoteNames(git: GitRunner, root: string, signal?: AbortSignal): Promise<string[]> {
   const remotes = await readSafeRemotes(git, root, signal)
@@ -173,14 +154,7 @@ export async function listUsableRemotes(git: GitRunner, root: string, signal?: A
   return usable
 }
 
-/**
- * Read one git config value.
- * @param git - command runner.
- * @param root - repository root.
- * @param key - config key.
- * @param signal - cancellation.
- * @returns the value, or null when unset.
- */
+/** Read one git config value. */
 export async function configValue(
   git: GitRunner,
   root: string,
@@ -194,15 +168,7 @@ export async function configValue(
   return value === '' ? null : value
 }
 
-/**
- * Read and validate one local branch's configured upstream remote and merge ref.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - local branch name.
- * @param signal - cancellation.
- * @param options - validation options.
- * @returns the validated upstream config.
- */
+/** Read and validate one local branch's configured upstream remote and merge ref. */
 export async function readBranchUpstream(
   git: GitRunner,
   root: string,
@@ -227,14 +193,7 @@ export async function readBranchUpstream(
   return { remote, merge }
 }
 
-/**
- * Run `git push --porcelain` with a remote timeout and structured error/result parsing.
- * @param git - command runner.
- * @param root - repository root.
- * @param target - push destination and refspecs.
- * @param signal - cancellation.
- * @returns whether any ref changed on the remote.
- */
+/** Run `git push --porcelain` with a remote timeout and structured error/result parsing. */
 export async function runPorcelainPush(
   git: GitRunner,
   root: string,

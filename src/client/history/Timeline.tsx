@@ -157,10 +157,7 @@ function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStat
   )
 }
 
-/**
- * Render the timeline.
- * @param props - timeline state.
- */
+/** Render the timeline. */
 export function Timeline({
   rows: timelineRows, layout, worktrees = [], selectedRow, onSelectRow, onMove, onOpen,
   onRefActions, onCommitActions, onStashActions, control, t, locale,

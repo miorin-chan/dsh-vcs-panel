@@ -297,8 +297,6 @@ const HSCROLL_IDLE_MS = 900
 /**
  * Number a hunk's lines: context lines count on both sides, deletions on the
  * old side, additions on the new side.
- * @param hunk - a served hunk.
- * @returns the rows in order.
  */
 export function hunkRows(hunk: VcsHunk): HunkRow[] {
   let oldNo = hunk.oldStart
@@ -317,8 +315,6 @@ export function hunkRows(hunk: VcsHunk): HunkRow[] {
  * Pair a hunk's lines for the side-by-side view: each run of deletions is
  * aligned with the run of additions that follows it, row by row, and context
  * lines sit on both sides.
- * @param hunk - a served hunk.
- * @returns the rows in order.
  */
 export function splitRows(hunk: VcsHunk): SplitRow[] {
   const rows: SplitRow[] = []
@@ -345,11 +341,7 @@ export function splitRows(hunk: VcsHunk): SplitRow[] {
   return rows
 }
 
-/**
- * The hunks to draw, cut at {@link MAX_RENDERED_LINES} lines in total.
- * @param hunks - served hunks.
- * @returns the hunks with the last one shortened as needed, and whether anything was cut.
- */
+/** The hunks to draw, cut at {@link MAX_RENDERED_LINES} lines in total. */
 export function renderedHunks(hunks: readonly VcsHunk[]): { hunks: VcsHunk[]; truncated: boolean } {
   let budget = MAX_RENDERED_LINES
   const kept: VcsHunk[] = []
@@ -365,8 +357,6 @@ export function renderedHunks(hunks: readonly VcsHunk[]): { hunks: VcsHunk[]; tr
  * Whether a text comparison only adds or only removes lines.
  * Such comparisons render one column even when split was requested, matching
  * the original component.
- * @param diff - a text comparison.
- * @returns true when exactly one of additions/deletions is present.
  */
 export function isOneSided(diff: VcsTextDiff): boolean {
   const hasAdditions = diff.hunks.some(hunk => hunk.lines.some(line => line.startsWith('+')))
@@ -576,12 +566,7 @@ function plainNumber(number: number | undefined, seq: number, side: RenderSide) 
   }, number ?? '')
 }
 
-/**
- * Compute the floating bar's vertical offset relative to the diff root.
- * @param root - `.vcs-diff-root`.
- * @param anchor - last selected row element.
- * @returns top offset in pixels.
- */
+/** Compute the floating bar's vertical offset relative to the diff root. */
 function floatingTop(root: HTMLElement | null, anchor: Element | null): number {
   if (root === null || anchor === null) return 8
   if (typeof root.getBoundingClientRect !== 'function' || typeof anchor.getBoundingClientRect !== 'function') return 8
@@ -1290,11 +1275,7 @@ function TextDiff({
     selectionBar)
 }
 
-/**
- * Whether a value is a renderable `VcsFileDiff` payload.
- * @param value - candidate comparison state.
- * @returns true for a binary, oversized, or hunk-bearing text diff.
- */
+/** Whether a value is a renderable `VcsFileDiff` payload. */
 export function isValidDiff(value: unknown): value is VcsFileDiff {
   if (value === null || typeof value !== 'object') return false
   const candidate = value as Partial<Record<'kind' | 'hunks', unknown>>
@@ -1309,8 +1290,6 @@ const SKELETON_LINES = [58, 74, 41, 66, 83, 52]
  * The outline of a comparison on its way: a hunk header, then numbered code
  * lines, at the diff's own line height. It is the status region for the
  * loading comparison and fades in after the shared skeleton delay.
- * @param label - localized loading label.
- * @returns the loading shape.
  */
 function diffSkeleton(label: string) {
   const shape = (className: string) => h('span', { className: `vcs-skeleton-shape vcs-skeleton-bar ${className}` })
@@ -1330,8 +1309,6 @@ function diffSkeleton(label: string) {
  * as DSH's built-in `FileDiff`.
  * Addition-only and deletion-only comparisons use one column without changing
  * the requested layout.
- * @param props - comparison state, layout choices, retry action, and localized copy.
- * @returns the comparison or its loading, unavailable, or error state.
  */
 export function FileDiff({
   state, split, wrap, retry, onStageLines, stageScope, stageDisabled, stageSources, showStageState,

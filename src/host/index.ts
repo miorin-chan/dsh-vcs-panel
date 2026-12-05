@@ -91,8 +91,6 @@ export interface VcsPanelConfig {
 /**
  * Normalize the row config. Only a literal `enabled: false` turns the feature
  * off; a missing or unreadable config leaves the routes registered.
- * @param raw - the config as Cordis supplied it.
- * @returns the normalized config.
  */
 export function normalizeConfig(raw: unknown): VcsPanelConfig {
   const enabled = !(raw !== null && typeof raw === 'object' && 'enabled' in raw && raw.enabled === false)
@@ -102,9 +100,6 @@ export function normalizeConfig(raw: unknown): VcsPanelConfig {
 /**
  * Register the routes and per-turn head observer inside Connection's
  * authentication fence.
- * @param ctx - Host context carrying every injected service.
- * @param config - the row config.
- * @returns nothing; the registrations live as long as the plugin.
  */
 export function apply(ctx: Context, config: unknown): void {
   if (!normalizeConfig(config).enabled) return

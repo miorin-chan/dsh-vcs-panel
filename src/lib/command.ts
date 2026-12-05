@@ -77,10 +77,6 @@ export class CommandRunner {
   /** The Host context this runner starts commands through. */
   declare readonly ctx: Context
 
-  /**
-   * @param ctx - Host context carrying the subprocess capability.
-   * @param options - executable and fixed prefix.
-   */
   constructor(ctx: Context, { command, args = [], env = {} }: CommandOptions) {
     this.ctx = ctx
     this.#command = command
@@ -93,11 +89,7 @@ export class CommandRunner {
     return this.#executable ?? null
   }
 
-  /**
-   * Locate the executable once; a host without it is remembered as such.
-   * @param signal - cancellation.
-   * @returns the executable path, or null.
-   */
+  /** Locate the executable once; a host without it is remembered as such. */
   async resolve(signal?: AbortSignal): Promise<string | null> {
     if (this.#executable !== undefined) return this.#executable
     try {
@@ -117,11 +109,6 @@ export class CommandRunner {
    * collected, with stdout capped at `options.maxBytes` (8 MB by default).
    * A capped stdout is reported through `lossy` instead of being silently
    * shortened, so a caller can answer with a stable "oversized" state.
-   *
-   * @param args - command arguments, already option-safe.
-   * @param options - run options.
-   * @returns the exit code and both captured streams.
-   * @throws VcsError on timeout, cancellation, overflow, or spawn failure.
    */
   async run(args: string[], options: RunOptions): Promise<CommandResult> {
     if (options.signal?.aborted) throw abortError()
@@ -180,13 +167,7 @@ export class CommandRunner {
     return { exitCode: outcome.exitCode, stdout: stdout.text, stderr, lossy: stdout.lossy === true }
   }
 
-  /**
-   * Run one command that must succeed and stay inside the output cap.
-   * @param args - command arguments.
-   * @param options - as {@link CommandRunner.run}.
-   * @returns its output.
-   * @throws VcsError when the command fails or the output overflowed.
-   */
+  /** Run one command that must succeed and stay inside the output cap. */
   async ok(args: string[], options: RunOptions): Promise<CommandResult> {
     const result = await this.run(args, options)
     if (result.exitCode !== 0) {
