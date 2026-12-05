@@ -25,16 +25,16 @@ import type {
   StageSource, VcsFileDiff, VcsTextDiff,
 } from '../diff/FileDiff.js'
 import { mergeDiffs } from '../diff/merge.js'
-import { formatCount, formatPlural, lineCounts, splitPath, statusKey } from '../format.js'
+import { formatPlural, lineCounts, splitPath, statusKey } from '../format.js'
 import {
   BACK, DOWN, findAncestor, FORWARD, hasAttr, hasClass, isDiscreteActionButton, isEditableTarget,
   isNavigationStop, isOverlayOrMenuTarget, movement, rowStep, unmodified, UP,
 } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { Chevron, UntrackedStat } from '../ui.jsx'
+import { Chevron, LineStat, UntrackedStat } from '../ui.jsx'
 import { Bar, barWidth } from '../skeleton.jsx'
 import {
-  MAX_PARALLEL, changedLines, diffTargets, estimateHeight, isFolded, rowAt,
+  MAX_PARALLEL, changedLines, diffTargets, estimateHeight, isFolded, rememberLru, rowAt,
 } from './detail.js'
 import type { FoldReason } from './detail.js'
 import { adoptComparison, keepsActiveFiles } from './comparison.js'
@@ -194,15 +194,33 @@ function targetKey(target: DiffTarget): string {
   return JSON.stringify([target.scope, target.path, target.oldPath, target.rev])
 }
 
-/** Store one answer, evicting the oldest past {@link CACHE_LIMIT}. */
-function remember(cache: Map<string, DiffFetchResult>, key: string, value: DiffFetchResult): void {
-  cache.delete(key)
-  cache.set(key, value)
-  while (cache.size > CACHE_LIMIT) {
-    const oldest = cache.keys().next().value
-    if (oldest === undefined) return
-    cache.delete(oldest)
+/** Return an existing cached map value, or insert and return `create()`. */
+function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
+  let value = map.get(key)
+  if (value === undefined) {
+    value = create()
+    map.set(key, value)
   }
+  return value
+}
+
+/** Stable per-key DOM ref binders backed by one element map. */
+function useElementMapRef<K, E extends HTMLElement>(
+  onChange?: (previous: E | undefined, next: E | null) => void,
+): [MutableRefObject<Map<K, E>>, (key: K) => (element: E | null) => void] {
+  const mapRef = useRef(new Map<K, E>())
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const bind = useMemo(() => {
+    const callbacks = new Map<K, (element: E | null) => void>()
+    return (key: K) => getOrCreate(callbacks, key, () => element => {
+      const previous = mapRef.current.get(key)
+      if (element === null) mapRef.current.delete(key)
+      else mapRef.current.set(key, element)
+      onChangeRef.current?.(previous, element)
+    })
+  }, [])
+  return [mapRef, bind]
 }
 
 /** The localized reason a folded file gives when the folding budget kept it closed. */
@@ -298,61 +316,42 @@ const FileBody = memo(function FileBody({
 
   const registerSourceHunks = useMemo(() => {
     const cache = new Map<number, RegisterHunks>()
-    return (sourceIndex: number): RegisterHunks => {
-      let fn = cache.get(sourceIndex)
-      if (fn === undefined) {
-        fn = handlers => {
-          if (handlers.length === 0) hunksBySourceRef.current.delete(sourceIndex)
-          else hunksBySourceRef.current.set(sourceIndex, handlers)
-          publishHunks()
-        }
-        cache.set(sourceIndex, fn)
-      }
-      return fn
-    }
+    return (sourceIndex: number): RegisterHunks => getOrCreate(cache, sourceIndex, () => handlers => {
+      if (handlers.length === 0) hunksBySourceRef.current.delete(sourceIndex)
+      else hunksBySourceRef.current.set(sourceIndex, handlers)
+      publishHunks()
+    })
   }, [publishHunks])
 
   const registerSourceClear = useMemo(() => {
     const cache = new Map<number, RegisterSelectionClear>()
-    return (sourceIndex: number): RegisterSelectionClear => {
-      let fn = cache.get(sourceIndex)
-      if (fn === undefined) {
-        fn = clearer => {
-          if (clearer === null) clearBySourceRef.current.delete(sourceIndex)
-          else clearBySourceRef.current.set(sourceIndex, clearer)
-          if (onRegisterSelectionClear === undefined) return
-          if (clearBySourceRef.current.size === 0) {
-            onRegisterSelectionClear(fileKey, null)
-          } else {
-            onRegisterSelectionClear(fileKey, () => {
-              let cleared = false
-              for (const clear of clearBySourceRef.current.values()) {
-                if (clear()) cleared = true
-              }
-              return cleared
-            })
+    return (sourceIndex: number): RegisterSelectionClear => getOrCreate(cache, sourceIndex, () => clearer => {
+      if (clearer === null) clearBySourceRef.current.delete(sourceIndex)
+      else clearBySourceRef.current.set(sourceIndex, clearer)
+      if (onRegisterSelectionClear === undefined) return
+      if (clearBySourceRef.current.size === 0) {
+        onRegisterSelectionClear(fileKey, null)
+      } else {
+        onRegisterSelectionClear(fileKey, () => {
+          let cleared = false
+          for (const clear of clearBySourceRef.current.values()) {
+            if (clear()) cleared = true
           }
-        }
-        cache.set(sourceIndex, fn)
+          return cleared
+        })
       }
-      return fn
-    }
+    })
   }, [fileKey, onRegisterSelectionClear])
 
   const reportSourceInteraction = useMemo<(sourceIndex: number) => InteractionChange | undefined>(() => {
     if (onInteractionChange === undefined) return () => undefined
     const active = new Set<number>()
     const callbacks = new Map<number, InteractionChange>()
-    return (sourceIndex: number): InteractionChange => {
-      if (!callbacks.has(sourceIndex)) {
-        callbacks.set(sourceIndex, interacting => {
-          if (interacting) active.add(sourceIndex)
-          else active.delete(sourceIndex)
-          onInteractionChange(fileKey, active.size > 0)
-        })
-      }
-      return callbacks.get(sourceIndex) ?? (() => undefined)
-    }
+    return (sourceIndex: number): InteractionChange => getOrCreate(callbacks, sourceIndex, () => interacting => {
+      if (interacting) active.add(sourceIndex)
+      else active.delete(sourceIndex)
+      onInteractionChange(fileKey, active.size > 0)
+    })
   }, [fileKey, onInteractionChange])
 
   useLayoutEffect(() => {
@@ -528,10 +527,13 @@ export function ChangeTree({
   useLayoutEffect(() => {
     if (!holdTree) displayedTree.current = { rows, rowExpansion, revision, api, repo, before }
   }, [holdTree, rows, rowExpansion, revision, api, repo, before])
-  const rowEls = useRef(new Map<string, HTMLElement>())
-  const bodyEls = useRef(new Map<string, HTMLElement>())
-  const sectionEls = useRef(new Map<string, HTMLElement>())
   const observerRef = useRef<IntersectionObserver | null>(null)
+  const [rowEls, bindRow] = useElementMapRef<string, HTMLElement>()
+  const [bodyEls, bindBody] = useElementMapRef<string, HTMLElement>()
+  const [sectionEls, bindSection] = useElementMapRef<string, HTMLElement>((previous, next) => {
+    if (previous !== undefined) observerRef.current?.unobserve(previous)
+    if (next !== null) observerRef.current?.observe(next)
+  })
   const frameRef = useRef(0)
   const pendingPreserve = useRef<{ key: string; screenTop: number } | null>(null)
   const pendingAlign = useRef<{ key: string; alignment: number } | null>(null)
@@ -606,60 +608,6 @@ export function ChangeTree({
     return row.kind === 'group' ? 0 : ROW_HEIGHT
   }, [grouped])
 
-  /** A stable ref callback per row key, so rerenders do not rebind. */
-  const bindRow = useMemo(() => {
-    const callbacks = new Map<string, (element: HTMLElement | null) => void>()
-    return (key: string) => {
-      let callback = callbacks.get(key)
-      if (callback === undefined) {
-        callback = element => {
-          if (element === null) rowEls.current.delete(key)
-          else rowEls.current.set(key, element)
-        }
-        callbacks.set(key, callback)
-      }
-      return callback
-    }
-  }, [])
-
-  /** A stable ref callback per file body; hunk headers are looked up there. */
-  const bindBody = useMemo(() => {
-    const callbacks = new Map<string, (element: HTMLElement | null) => void>()
-    return (key: string) => {
-      let callback = callbacks.get(key)
-      if (callback === undefined) {
-        callback = element => {
-          if (element === null) bodyEls.current.delete(key)
-          else bodyEls.current.set(key, element)
-        }
-        callbacks.set(key, callback)
-      }
-      return callback
-    }
-  }, [])
-
-  /** A stable ref callback per file section, observed for loading. */
-  const bindSection = useMemo(() => {
-    const callbacks = new Map<string, (element: HTMLElement | null) => void>()
-    return (key: string) => {
-      let callback = callbacks.get(key)
-      if (callback === undefined) {
-        callback = element => {
-          const previous = sectionEls.current.get(key)
-          if (previous !== undefined) observerRef.current?.unobserve(previous)
-          if (element === null) {
-            sectionEls.current.delete(key)
-            return
-          }
-          sectionEls.current.set(key, element)
-          observerRef.current?.observe(element)
-        }
-        callbacks.set(key, callback)
-      }
-      return callback
-    }
-  }, [])
-
   const cacheRef = useRef(cache)
   cacheRef.current = cache
 
@@ -684,7 +632,7 @@ export function ChangeTree({
           return
         }
         const result: DiffFetchResult = { status: 'ready', diff }
-        remember(requestCache, key, result)
+        rememberLru(requestCache, key, result, CACHE_LIMIT)
         onAnswer(result)
       }, (error: RequestFailure) => {
         if (error?.name === 'AbortError' || controller.signal.aborted) return
@@ -1641,8 +1589,7 @@ export function ChangeTree({
     const counts = lineCounts(entry)
     return (
       <span className="vcs-tree-stat">
-        {counts.added !== null && counts.added > 0 ? <span className="vcs-add">+{formatCount(counts.added, locale)}</span> : null}
-        {counts.deleted !== null && counts.deleted > 0 ? <span className="vcs-del">−{formatCount(counts.deleted, locale)}</span> : null}
+        <LineStat added={counts.added ?? 0} deleted={counts.deleted ?? 0} locale={locale} />
       </span>
     )
   }
@@ -1687,8 +1634,7 @@ export function ChangeTree({
             <span className="vcs-tree-stat vcs-dim">{formatPlural(t, 'detail.fileCount', row.count, locale)}</span>
             <span className="vcs-tree-stat">
               <UntrackedStat added={row.untrackedAdded} t={t} locale={locale} />
-              {row.added > 0 ? <span className="vcs-add">+{formatCount(row.added, locale)}</span> : null}
-              {row.deleted > 0 ? <span className="vcs-del">−{formatCount(row.deleted, locale)}</span> : null}
+              <LineStat added={row.added} deleted={row.deleted} locale={locale} />
             </span>
           </button>
         </div>

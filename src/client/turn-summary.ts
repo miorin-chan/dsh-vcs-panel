@@ -11,6 +11,7 @@
  */
 
 import { createApi, failureOf, type Api } from './api.js'
+import { isRecord } from './state.js'
 import type { TurnRepository } from '../lib/turn-repositories.js'
 
 export interface TurnGraphTarget {
@@ -35,11 +36,6 @@ export interface TurnSummary {
   added: number | null
   deleted: number | null
   graphs?: readonly TurnRepository[]
-}
-
-/** Whether a decoded value is an object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object'
 }
 
 /**

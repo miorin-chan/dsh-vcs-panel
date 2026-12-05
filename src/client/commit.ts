@@ -70,8 +70,8 @@ export const COMMIT_BUSY_KEYS: Readonly<Record<string, string>> = Object.freeze(
   'cherry-pick': 'commit.cherryPicking',
   revert: 'commit.reverting',
   drop: 'commit.dropping',
-  merge: 'commit.merging',
-  rebase: 'commit.rebasing',
+  merge: 'branch.merging',
+  rebase: 'branch.rebasing',
   reset: 'commit.resetting',
 })
 

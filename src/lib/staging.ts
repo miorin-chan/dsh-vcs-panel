@@ -5,7 +5,7 @@ import type { DiffHunk } from './diff.js'
 import { badRequest, outputTooLarge, VcsError } from './errors.js'
 import type { IndexTransactionRunner } from './index-transaction.js'
 import { redactDetail } from './git-utils.js'
-import { isFullSha, validateRelPath } from './paths.js'
+import { isFullSha, literalPathspec, validateRelPath } from './paths.js'
 import { parsePorcelainV2, STATUS_GROUP_MAX } from './status.js'
 import type { StatusBranch, StatusEntry } from './status.js'
 
@@ -294,14 +294,19 @@ async function readIndexSource(
   return lines.map((text, index) => ({ text, newline: finalNewline || index < lines.length - 1 }))
 }
 
-/**
- * Resolve a write target against status, using both legs of a real rename.
- * @param git - command runner.
- * @param root - repository root.
- * @param target - the requested file.
- * @param signal - cancellation.
- * @returns the branch and the index paths to update.
- */
+/** Verify one tracked status entry and return the index paths it affects. */
+function resolveStagingEntry(entry: StatusEntry, side: 'index' | 'worktree', oldPath: string | undefined): { paths: string[]; renamed: boolean } {
+  if (entry.conflict) throw stagingUnsupported()
+  const change = entry[side]
+  const renamed = change === 'R' || change === 'C'
+  const original = renamed ? validateRelPath(entry.origPath) : undefined
+  if (renamed && original === undefined) throw stagingUnsupported()
+  if (oldPath !== undefined && oldPath !== original) throw staleDiff()
+  // A copy keeps its source in the index. A rename changes both paths.
+  return { paths: change === 'R' && original !== undefined ? [original, entry.path] : [entry.path], renamed }
+}
+
+/** Resolve a write target against status, using both legs of a real rename. */
 export async function requireStagingTarget(
   git: IndexTransactionRunner,
   root: string,
@@ -309,7 +314,7 @@ export async function requireStagingTarget(
   signal: AbortSignal,
 ): Promise<StagingTargetResolution> {
   const args = ['status', '--porcelain=v2', '-z', '--branch']
-  if (scope === 'untracked') args.push('--untracked-files=all', '--', `:(literal)${path}`)
+  if (scope === 'untracked') args.push('--untracked-files=all', '--', literalPathspec(path))
   else args.push('--untracked-files=no')
   const result = await git.run(args, { cwd: root, signal })
   if (result.lossy) throw outputTooLarge()
@@ -318,18 +323,7 @@ export async function requireStagingTarget(
   const side = scope === 'staged' ? 'index' : 'worktree'
   const entry = entries.find(item => item.path === path && (scope === 'untracked' ? item.untracked : item[side] !== null))
   if (entry === undefined) throw staleDiff()
-  if (entry.conflict) throw stagingUnsupported()
-  const change = entry[side]
-  const renamed = change === 'R' || change === 'C'
-  const original = renamed ? validateRelPath(entry.origPath) : undefined
-  if (renamed) {
-    if (original === undefined) throw stagingUnsupported()
-    if (oldPath !== undefined && oldPath !== original) throw staleDiff()
-    // A copy keeps its source in the index. A rename changes both paths.
-    return { branch, paths: change === 'R' ? [original, path] : [path], renamed }
-  }
-  if (oldPath !== undefined && oldPath !== original) throw staleDiff()
-  return { branch, paths: [path], renamed }
+  return { branch, ...resolveStagingEntry(entry, side, oldPath) }
 }
 
 /**
@@ -338,11 +332,6 @@ export async function requireStagingTarget(
  * changes, untracked files, and untracked directories, whose files Git lists;
  * unstaging accepts index changes. A rename contributes both of its paths and
  * counts as one file.
- * @param git - command runner.
- * @param root - repository root.
- * @param target - the requested files.
- * @param signal - cancellation.
- * @returns the index paths and the files they belong to.
  */
 export async function requireStagingFiles(
   git: IndexTransactionRunner,
@@ -369,19 +358,12 @@ export async function requireStagingFiles(
       untracked.push(file)
       continue
     }
-    if (entry.conflict) throw stagingUnsupported()
-    const change = entry[side]
-    const renamed = change === 'R' || change === 'C'
-    const original = renamed ? validateRelPath(entry.origPath) : undefined
-    if (renamed && original === undefined) throw stagingUnsupported()
-    if (file.oldPath !== undefined && file.oldPath !== original) throw staleDiff()
-    if (change === 'R' && original !== undefined) paths.add(original)
-    paths.add(entry.path)
+    for (const affected of resolveStagingEntry(entry, side, file.oldPath).paths) paths.add(affected)
     resolved.add(entry.path)
   }
   if (untracked.length > 0) {
     const listed = await git.run(['ls-files', '--others', '--exclude-standard', '-z', '--',
-      ...untracked.map(file => `:(literal)${file.path}${file.directory ? '/' : ''}`)], { cwd: root, signal })
+      ...untracked.map(file => literalPathspec(`${file.path}${file.directory ? '/' : ''}`))], { cwd: root, signal })
     if (listed.lossy) throw outputTooLarge()
     if (listed.exitCode !== 0) throw new VcsError('staging-failed', 'The untracked files could not be listed.')
     const found = listed.stdout.split('\0').filter(path => path !== '')
@@ -444,7 +426,7 @@ export async function updateIndexFiles(
   if (!branch.unborn) {
     const oid = branch.oid
     if (oid === null || !isFullSha(oid)) throw staleDiff()
-    const result = await git.run(['ls-tree', '-z', oid, '--', ...paths.map(path => `:(literal)${path}`)], {
+    const result = await git.run(['ls-tree', '-z', oid, '--', ...paths.map(literalPathspec)], {
       cwd: root, signal,
     })
     if (result.lossy) throw outputTooLarge()
@@ -492,7 +474,7 @@ async function indexSelection(
   paths: string[],
   signal: AbortSignal,
 ): Promise<string> {
-  const result = await git.run(['ls-files', '--stage', '-z', '--', ...paths.map(path => `:(literal)${path}`)], {
+  const result = await git.run(['ls-files', '--stage', '-z', '--', ...paths.map(literalPathspec)], {
     cwd: root, signal,
   })
   if (result.lossy) throw outputTooLarge()

@@ -22,16 +22,14 @@ import type {
   BranchesAnswer, HistoryRange, RepositoryCapabilities, RepositoryInfo, StatusBranch, StatusData, WorktreeInfo,
 } from './api.js'
 import type { ApiFailure } from './api.js'
-import type { MenuPoint, Notice, RefEntry } from './useRepoActions.js'
+import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
 import {
   AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
   RefBadge, SyncButton, TileIcon, TimelineBesideIcon, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
-import { BRANCH_BUSY_KEYS } from './branch.js'
-import { SYNC_BUSY_KEYS } from './sync.js'
-import { TAG_BUSY_KEYS } from './tag.js'
-import { COMMIT_BUSY_KEYS } from './commit.js'
+import { anchorMenuPoint, isContextMenuKey } from './keys.js'
+import { writeReason } from './overview/directActions.js'
 import { useFloatingMenu } from './useFloatingMenu.js'
 import { workingCopyLabel, worktreeRefLabel } from './worktrees.js'
 
@@ -309,18 +307,14 @@ function BranchSwitcher({
           openActions({ kind: 'branch', name: currentName, current: true }, event, null)
         }}
         onKeyDown={event => {
-          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+          if (isContextMenuKey(event)) {
             event.preventDefault()
-            if (currentName !== null) {
-              const rect = triggerRef.current?.getBoundingClientRect()
-              if (rect !== undefined) {
-                const bottom = rect.bottom ?? (rect.top + rect.height)
-                openActions(
-                  { kind: 'branch', name: currentName, current: true },
-                  { clientX: rect.left + 12, clientY: bottom },
-                  triggerRef.current,
-                )
-              }
+            if (currentName !== null && triggerRef.current !== null) {
+              openActions(
+                { kind: 'branch', name: currentName, current: true },
+                anchorMenuPoint(triggerRef.current),
+                triggerRef.current,
+              )
             }
             return
           }
@@ -383,14 +377,12 @@ function BranchSwitcher({
                   openActions({ ...entry, kind: 'branch' }, event, null)
                 }}
                 onKeyDown={event => {
-                  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                  if (!isContextMenuKey(event)) return
                   event.preventDefault()
                   event.stopPropagation()
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  const bottom = rect.bottom ?? (rect.top + rect.height)
                   openActions(
                     { ...entry, kind: 'branch' },
-                    { clientX: rect.left + 12, clientY: bottom },
+                    anchorMenuPoint(event.currentTarget),
                     openedByKeyboardRef.current ? triggerRef.current : null,
                   )
                 }}
@@ -631,7 +623,7 @@ function WorktreePicker({
                       action?.focus()
                       return
                     }
-                    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                    if (!isContextMenuKey(event)) return
                     event.preventDefault()
                     event.stopPropagation()
                     openActions(event.currentTarget)
@@ -715,15 +707,12 @@ export interface TopBarProps {
   onToggleWorktree: (path: string) => void
   onCreateWorktree: WorktreePickerProps['onCreate']
   onWorktreeActions: WorktreePickerProps['onActions']
-  repoBusy: boolean
-  worktreeBusy: boolean
+  repoBusy?: boolean
+  activeWrite?: RepoWrite | null
   sessionPath?: string | null
   revalidating?: boolean
   onSync: () => void
-  syncing: boolean
-  syncBusy?: string | null
   onSyncMenu?: (point: MenuPoint, element: HTMLElement) => void
-  staging?: boolean
   branches?: readonly BranchChoice[]
   branchesStatus?: string
   branchesError?: ApiFailure | null
@@ -732,10 +721,6 @@ export interface TopBarProps {
   onSwitchBranch?: (branch: string) => void
   onBranchActions?: BranchActionHandler
   onRestoreFocus?: () => void
-  switching?: boolean
-  branchBusy?: string | null
-  tagBusy?: string | null
-  commitBusy?: string | null
   notice?: Notice | null
   twoColumns?: boolean
   twoColumnsFit?: boolean
@@ -760,10 +745,10 @@ export interface TopBarProps {
 /** Render the panel header. */
 export function TopBar({
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
-  worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, worktreeBusy, sessionPath,
-  revalidating = false, onSync, syncing, syncBusy = null, onSyncMenu, staging = false, branches = [], branchesStatus = 'idle', branchesError = null,
+  worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
+  revalidating = false, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
-  onRestoreFocus = () => {}, switching = false, branchBusy = null, tagBusy = null, commitBusy = null, notice,
+  onRestoreFocus = () => {}, notice,
   twoColumns = true, twoColumnsFit = true, onTwoColumns = () => {}, overviewOpen = false, onOverview, tiled = false,
   onTile, tileControls = null, allRepositoryCount = null, t, locale,
 }: TopBarProps) {
@@ -771,8 +756,10 @@ export function TopBar({
   // whether the user asked for it (refresh, sync, switch, a branch, tag, or
   // commit action) or the panel did (a refresh on becoming visible); the
   // content stays put.
-  const busy = refreshing || syncing || switching || branchBusy !== null || tagBusy !== null
-    || commitBusy !== null || staging || revalidating || worktreeBusy
+  const syncing = activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch'
+  const switching = activeWrite?.domain === 'switch'
+  const branchBusy = activeWrite?.domain === 'branch'
+  const busy = refreshing || revalidating || activeWrite !== null
   const columnsAction = t(twoColumnsFit
     ? (twoColumns ? 'top.twoColumnsOff' : 'top.twoColumnsOn')
     : (twoColumns ? 'top.twoColumnsNarrowOff' : 'top.twoColumnsNarrowOn'))
@@ -897,7 +884,7 @@ export function TopBar({
           commitBased={showsWorkingCopy}
           onToggle={onToggleWorktree}
           canCreate={capacity?.worktreeCreate === true}
-          busy={repoBusy}
+          busy={repoBusy ?? activeWrite !== null}
           onCreate={onCreateWorktree}
           onActions={onWorktreeActions}
           ranges={ranges}
@@ -939,7 +926,7 @@ export function TopBar({
           onOpenActions={onBranchActions}
           onRestoreFocus={onRestoreFocus}
           switching={switching}
-          busy={branchBusy !== null}
+          busy={branchBusy}
           canOps={branchOps}
           syncable={syncable}
           t={t}
@@ -958,7 +945,7 @@ export function TopBar({
           ahead={branch?.ahead ?? 0}
           behind={branch?.behind ?? 0}
           syncing={syncing}
-          busyLabel={syncBusy !== null && SYNC_BUSY_KEYS[syncBusy] !== undefined ? t(SYNC_BUSY_KEYS[syncBusy]) : undefined}
+          busyLabel={syncing ? t(writeReason(activeWrite)) : undefined}
           onSync={onSync}
           onMenu={onSyncMenu}
           t={t}
@@ -970,19 +957,7 @@ export function TopBar({
       {headerActions}
       <ProgressLine
         busy={busy}
-        label={worktreeBusy
-          ? t('worktree.working')
-          : syncing
-          ? t(syncBusy !== null && SYNC_BUSY_KEYS[syncBusy] !== undefined ? SYNC_BUSY_KEYS[syncBusy] : 'top.syncing')
-          : switching
-            ? t('top.switching')
-            : branchBusy !== null && BRANCH_BUSY_KEYS[branchBusy] !== undefined
-              ? t(BRANCH_BUSY_KEYS[branchBusy])
-              : tagBusy !== null && TAG_BUSY_KEYS[tagBusy] !== undefined
-                ? t(TAG_BUSY_KEYS[tagBusy])
-                : commitBusy !== null && COMMIT_BUSY_KEYS[commitBusy] !== undefined
-                  ? t(COMMIT_BUSY_KEYS[commitBusy])
-                  : staging ? t('stage.updatingIndex') : t('top.refreshing')}
+        label={activeWrite !== null ? t(writeReason(activeWrite)) : t('top.refreshing')}
       />
     </div>
   )

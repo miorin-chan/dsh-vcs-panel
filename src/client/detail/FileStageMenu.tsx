@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useFloatingMenu } from '../useFloatingMenu.js'
+import { MoreIcon } from '../ui.jsx'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 /** Props of the additional whole-file action for a mixed checkbox. */
@@ -41,9 +42,7 @@ export function FileStageMenu({ path, disabled, onUnstage, t }: FileStageMenuPro
           if (!disabled) setOpen(value => !value)
         }}
       >
-        <svg className="vcs-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <circle cx="3.5" cy="8" r="1" /><circle cx="8" cy="8" r="1" /><circle cx="12.5" cy="8" r="1" />
-        </svg>
+        <MoreIcon />
       </button>
       {open ? (
         <span ref={menuRef} className="vcs-file-stage-popup" role="menu" aria-label={label} onKeyDown={onKeyDown} onBlur={event => {

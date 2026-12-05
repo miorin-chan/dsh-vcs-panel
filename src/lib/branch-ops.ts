@@ -23,9 +23,9 @@ import {
   commitAt,
   mergeRevisionIntoCurrent,
   rebaseCurrentOntoRevision,
-  refExists,
+  requireAbsentBranch,
   requireLocalBranch,
-  validateRefFormat,
+  validateBranchName,
 } from './ref-utils.js'
 
 /** One validated local or remote-tracking branch action. */
@@ -139,35 +139,13 @@ function branchFailure(stderr: string, fallback: string, { deletion = false }: {
   return new VcsError('branch-failed', fallback, redactDetail(stderr))
 }
 
-/**
- * Rename one local branch, preserving its upstream configuration.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - the existing local branch.
- * @param name - the new name, validated by the route.
- * @param signal - cancellation.
- * @returns the two names.
- */
-export async function renameGitBranch(
-  git: GitRunner,
-  root: string,
-  branch: string,
-  name: string,
-  signal: AbortSignal,
+/** Rename one local branch, preserving its upstream configuration. */
+async function renameGitBranch(
+  git: GitRunner, root: string, branch: string, name: string, signal: AbortSignal,
 ): Promise<{ from: string; branch: string }> {
   await requireLocalBranch(git, root, branch, signal)
   if (branch === name) return { from: branch, branch }
-  await validateRefFormat(
-    git,
-    root,
-    `refs/heads/${name}`,
-    'branch-invalid',
-    'That name is not a valid branch name.',
-    signal,
-  )
-  if (await refExists(git, root, `refs/heads/${name}`, signal)) {
-    throw new VcsError('branch-exists', 'A branch with that name already exists.')
-  }
+  await requireAbsentBranch(git, root, name, signal)
   const result = await git.run(['branch', '-m', branch, name], { cwd: root, signal })
   if (result.exitCode !== 0) {
     throw branchFailure(result.stderr, 'The branch could not be renamed.')
@@ -175,22 +153,9 @@ export async function renameGitBranch(
   return { from: branch, branch: name }
 }
 
-/**
- * Delete one local branch. `force` is only reached after the confirmation
- * dialog has shown that the branch is not fully merged.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - the local branch.
- * @param force - delete even when Git would keep an unmerged branch.
- * @param signal - cancellation.
- * @returns the deleted branch.
- */
-export async function deleteGitBranch(
-  git: GitRunner,
-  root: string,
-  branch: string,
-  force: boolean,
-  signal: AbortSignal,
+/** Delete one local branch. `force` is only reached after the unmerged confirmation. */
+async function deleteGitBranch(
+  git: GitRunner, root: string, branch: string, force: boolean, signal: AbortSignal,
 ): Promise<{ branch: string }> {
   const target = await requireLocalBranch(git, root, branch, signal)
   if (target.current) {
@@ -203,19 +168,9 @@ export async function deleteGitBranch(
   return { branch }
 }
 
-/**
- * Merge one local branch into the checked-out branch.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - the source branch.
- * @param signal - cancellation.
- * @returns what happened.
- */
-export async function mergeGitBranch(
-  git: GitRunner,
-  root: string,
-  branch: string,
-  signal: AbortSignal,
+/** Merge one local branch into the checked-out branch. */
+async function mergeGitBranch(
+  git: GitRunner, root: string, branch: string, signal: AbortSignal,
 ): Promise<{ branch: string; current: string; result: string }> {
   await requireLocalBranch(git, root, branch, signal)
   const { current, result } = await mergeRevisionIntoCurrent(
@@ -227,19 +182,9 @@ export async function mergeGitBranch(
   return { branch, current, result }
 }
 
-/**
- * Merge one remote-tracking branch into the checked-out branch.
- * @param git - command runner.
- * @param root - repository root.
- * @param ref - the `remote/branch` short ref.
- * @param signal - cancellation.
- * @returns what happened.
- */
-export async function mergeGitRemoteBranch(
-  git: GitRunner,
-  root: string,
-  ref: string,
-  signal: AbortSignal,
+/** Merge one remote-tracking branch into the checked-out branch. */
+async function mergeGitRemoteBranch(
+  git: GitRunner, root: string, ref: string, signal: AbortSignal,
 ): Promise<{ branch: string; current: string; result: string }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
   const { current, result } = await mergeRevisionIntoCurrent(
@@ -251,21 +196,9 @@ export async function mergeGitRemoteBranch(
   return { branch: target.name, current, result }
 }
 
-/**
- * Pull one remote-tracking branch into the checked-out branch: fetch that
- * branch into its tracking ref, then merge it. A merge conflict is aborted;
- * a fetch failure changes no local ref.
- * @param git - command runner.
- * @param root - repository root.
- * @param ref - the `remote/branch` short ref.
- * @param signal - cancellation.
- * @returns what happened.
- */
-export async function pullGitRemoteBranch(
-  git: GitRunner,
-  root: string,
-  ref: string,
-  signal: AbortSignal,
+/** Pull one remote-tracking branch into the checked-out branch: fetch then merge. */
+async function pullGitRemoteBranch(
+  git: GitRunner, root: string, ref: string, signal: AbortSignal,
 ): Promise<{ branch: string; current: string; result: string }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
   const fetched = await git.run(
@@ -353,34 +286,12 @@ function classifySwitchFailure(stderr: string, detail: string): VcsError {
   return new VcsError('switch-failed', 'The branch could not be checked out.', detail)
 }
 
-/**
- * Check out a remote-tracking branch as a new local branch that tracks it, or
- * fast-forward an existing local branch to it when requested.
- * @param git - command runner.
- * @param root - repository root.
- * @param ref - the `remote/branch` short ref.
- * @param local - the local branch name.
- * @param fastForward - whether to fast-forward an existing local branch instead of failing.
- * @param signal - cancellation.
- * @returns the remote ref, local branch, and optional fast-forward outcome.
- */
-export async function checkoutGitRemoteBranch(
-  git: GitRunner,
-  root: string,
-  ref: string,
-  local: string,
-  fastForward: boolean,
-  signal: AbortSignal,
+/** Check out a remote-tracking branch as a new local branch, or fast-forward an existing one. */
+async function checkoutGitRemoteBranch(
+  git: GitRunner, root: string, ref: string, local: string, fastForward: boolean, signal: AbortSignal,
 ): Promise<{ branch: string; local: string; result?: 'fast-forward' | 'up-to-date'; switched?: boolean }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
-  await validateRefFormat(
-    git,
-    root,
-    `refs/heads/${local}`,
-    'branch-invalid',
-    'That name is not a valid branch name.',
-    signal,
-  )
+  await validateBranchName(git, root, local, signal)
   const existing = await inspectLocalBranch(git, root, local, signal)
   if (existing !== null) {
     if (!fastForward) {
@@ -466,23 +377,9 @@ export async function checkoutGitRemoteBranch(
   return { branch: target.name, local }
 }
 
-/**
- * Delete one remote-tracking branch on its remote.
- *
- * The remote-tracking ref is removed after the remote accepts the deletion so
- * the panel stops offering the branch; local branches are untouched.
- *
- * @param git - command runner.
- * @param root - repository root.
- * @param ref - the `remote/branch` short ref.
- * @param signal - cancellation.
- * @returns the deleted remote ref.
- */
-export async function deleteGitRemoteBranch(
-  git: GitRunner,
-  root: string,
-  ref: string,
-  signal: AbortSignal,
+/** Delete one remote-tracking branch on its remote and prune its tracking ref. */
+async function deleteGitRemoteBranch(
+  git: GitRunner, root: string, ref: string, signal: AbortSignal,
 ): Promise<{ branch: string }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
   await runPorcelainPush(git, root, {
@@ -496,19 +393,9 @@ export async function deleteGitRemoteBranch(
   return { branch: target.name }
 }
 
-/**
- * Rebase the checked-out branch onto another local branch.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - the new base.
- * @param signal - cancellation.
- * @returns the branch and its new base.
- */
-export async function rebaseGitBranch(
-  git: GitRunner,
-  root: string,
-  branch: string,
-  signal: AbortSignal,
+/** Rebase the checked-out branch onto another local branch. */
+async function rebaseGitBranch(
+  git: GitRunner, root: string, branch: string, signal: AbortSignal,
 ): Promise<{ branch: string; current: string }> {
   await requireLocalBranch(git, root, branch, signal)
   const { current } = await rebaseCurrentOntoRevision(
@@ -520,20 +407,9 @@ export async function rebaseGitBranch(
   return { branch, current }
 }
 
-/**
- * Push one local branch to its configured upstream. Unlike sync this does not
- * fetch or fast-forward: the menu action only sends the branch.
- * @param git - command runner.
- * @param root - repository root.
- * @param branch - the local branch.
- * @param signal - cancellation.
- * @returns where it went.
- */
-export async function pushGitBranch(
-  git: GitRunner,
-  root: string,
-  branch: string,
-  signal: AbortSignal,
+/** Push one local branch to its configured upstream without fetching or fast-forwarding. */
+async function pushGitBranch(
+  git: GitRunner, root: string, branch: string, signal: AbortSignal,
 ): Promise<{ branch: string; upstream: string; pushed: boolean }> {
   await requireLocalBranch(git, root, branch, signal)
   const tip = await commitAt(git, root, `refs/heads/${branch}`, signal)

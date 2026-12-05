@@ -9,41 +9,44 @@ export interface BatchSyncResult {
   pulled: number
 }
 
-/** Sync repositories in order, keeping remote operations bounded and independent. */
-export async function runBatchSync(
+async function runBatch<T>(
   repositories: readonly string[],
   total: number,
-  sync: (repo: string) => Promise<RepoWriteResult<SyncAnswer>>,
+  execute: (repo: string) => Promise<RepoWriteResult<T>>,
+  onSuccess: (value: T, result: BatchSyncResult) => void,
 ): Promise<BatchSyncResult> {
   const targets = new Set(repositories)
   const result: BatchSyncResult = { succeeded: 0, failed: [], skipped: total - targets.size, pushed: 0, pulled: 0 }
   for (const repo of targets) {
-    const write = await sync(repo)
+    const write = await execute(repo)
     if (!write.started) result.skipped++
     else if (!write.ok) result.failed.push(repo)
-    else {
-      result.succeeded++
-      result.pushed += write.value.pushed
-      result.pulled += write.value.pulled
-    }
+    else onSuccess(write.value, result)
   }
   return result
 }
 
+/** Sync repositories in order, keeping remote operations bounded and independent. */
+export function runBatchSync(
+  repositories: readonly string[],
+  total: number,
+  sync: (repo: string) => Promise<RepoWriteResult<SyncAnswer>>,
+): Promise<BatchSyncResult> {
+  return runBatch(repositories, total, sync, (value, result) => {
+    result.succeeded++
+    result.pushed += value.pushed
+    result.pulled += value.pulled
+  })
+}
+
 /** Fetch remotes sequentially for all eligible Git repositories in the overview. */
-export async function runBatchFetch(
+export function runBatchFetch(
   repositories: readonly string[],
   total: number,
   fetchRepo: (repo: string) => Promise<RepoWriteResult<FetchAnswer>>,
 ): Promise<BatchSyncResult> {
-  const targets = new Set(repositories)
-  const result: BatchSyncResult = { succeeded: 0, failed: [], skipped: total - targets.size, pushed: 0, pulled: 0 }
-  for (const repo of targets) {
-    const write = await fetchRepo(repo)
-    if (!write.started) result.skipped++
-    else if (!write.ok) result.failed.push(repo)
-    else if (write.value.outcome === 'fetched') result.succeeded++
+  return runBatch(repositories, total, fetchRepo, (value, result) => {
+    if (value.outcome === 'fetched') result.succeeded++
     else result.skipped++
-  }
-  return result
+  })
 }

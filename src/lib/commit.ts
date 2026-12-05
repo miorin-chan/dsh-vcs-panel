@@ -8,6 +8,8 @@
 
 import { outputTooLarge, VcsError } from './errors.js'
 import type { GitRunner } from './git.js'
+import { isFullSha } from './paths.js'
+import type { Numstat } from './status.js'
 import { parseNumstat } from './status.js'
 
 const NUL = String.fromCharCode(0)
@@ -58,13 +60,6 @@ export interface CommitFile extends CommitFileChange {
   binary: boolean
 }
 
-/** Line counts one path reports from `--numstat -z`. */
-export interface NumstatCounts {
-  added: number
-  deleted: number
-  binary: boolean
-}
-
 /**
  * Parse `git show -s` output produced with {@link COMMIT_FORMAT}.
  * @param text - the formatted metadata.
@@ -74,7 +69,7 @@ export function parseCommitMetadata(text: string): CommitMetadata | undefined {
   const fields = text.split(NUL)
   if (fields.length < 8) return undefined
   const [sha, parents, author, authorSeconds, committer, committerSeconds, subject] = fields
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha)) return undefined
+  if (!isFullSha(sha)) return undefined
   // The message is the remainder; it may contain newlines but never NUL.
   const message = fields.slice(7).join(NUL).replace(/\n+$/u, '')
   return {
@@ -138,7 +133,7 @@ export function parseNameStatusZ(text: string): CommitFileChange[] {
  */
 export function mergeCommitFiles(
   changes: CommitFileChange[],
-  counts: Map<string, NumstatCounts>,
+  counts: Map<string, Numstat>,
 ): CommitFile[] {
   return changes.map(change => {
     const measured = counts.get(change.path)

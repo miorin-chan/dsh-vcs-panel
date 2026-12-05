@@ -7,14 +7,14 @@
  */
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, Ref } from 'react'
+import type { KeyboardEvent, MouseEvent as ReactMouseEvent, Ref } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
-import { AllRepositoriesIcon, Chevron, IconButton, SettingsIcon, SyncButton } from '../ui.jsx'
-import { findAncestor, hasClass } from '../keys.js'
+import { AllRepositoriesIcon, Chevron, IconButton, PaneResizer, SettingsIcon, SyncButton } from '../ui.jsx'
+import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import { SYNC_BUSY_KEYS, type BatchSyncAction } from '../sync.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
@@ -141,11 +141,6 @@ function Gauge({ pointer }: { pointer: PointerView }) {
   )
 }
 
-/** Clamp the column width while dragging. */
-function clampWidth(width: number): number {
-  return Math.min(600, Math.max(320, Math.round(width)))
-}
-
 type RepositorySummary =
   | { status: 'ready'; view: RepositoryView }
   | { status: 'pending' }
@@ -246,7 +241,6 @@ export function OverviewPane({
   const listRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const focusAfterFilterRef = useRef(false)
-  const dragRef = useRef<{ x: number, width: number } | null>(null)
   const [filter, setFilter] = useState<FilterId | null>(null)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -423,7 +417,7 @@ export function OverviewPane({
       event.stopPropagation()
       toggleRepository(row.path)
       return
-    } else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+    } else if (isContextMenuKey(event)) {
       const element = event.target as HTMLElement
       if (row !== undefined && 'pointer' in row) {
         event.preventDefault()
@@ -447,16 +441,6 @@ export function OverviewPane({
       : times.length > 0 ? t('overview.oldestFetch', { time: formatCommitTime(Math.min(...times) * 1000, Date.now(), locale) }) : ''
     return [formatPlural(t, 'overview.scope', repositories.length, locale, { name: root }), fetchText].filter(Boolean).join(' · ')
   })()
-
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId)
-    } catch {
-      // A synthetic pointer skips capture.
-    }
-    dragRef.current = { x: event.clientX, width }
-  }
 
   const currentTag = (current: boolean) => current
     ? <span className="vcs-overview-tag" data-current="">{t('overview.current')}</span>
@@ -894,25 +878,14 @@ export function OverviewPane({
           data.status === 'ready' && rows.length === 0 && narrowed ? <p key="empty" className="vcs-note">{t('overview.empty')}</p> : null,
         ]}
       </div>
-      <div
+      <PaneResizer
         className="vcs-overview-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t('overview.resize')}
-        aria-valuenow={width}
-        aria-valuemin={320}
-        aria-valuemax={600}
-        tabIndex={0}
-        onPointerDown={startResize}
-        onPointerMove={event => { if (dragRef.current !== null) onResize(clampWidth(dragRef.current.width + event.clientX - dragRef.current.x)) }}
-        onPointerUp={() => { dragRef.current = null }}
-        onPointerCancel={() => { dragRef.current = null }}
-        onKeyDown={event => {
-          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-          event.preventDefault()
-          event.stopPropagation()
-          onResize(clampWidth(width + (event.key === 'ArrowLeft' ? -16 : 16)))
-        }}
+        label={t('overview.resize')}
+        value={width}
+        min={320}
+        max={600}
+        onResize={onResize}
+        stopKeyPropagation
       />
     </aside>
   )

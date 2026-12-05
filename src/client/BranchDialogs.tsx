@@ -18,7 +18,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiFailure, BranchesAnswer } from './api.js'
 import type { BranchOpAction } from './branch.js'
 import type { BranchDialogRequest, DialogConfirmValues } from './useRepoActions.js'
-import { Dialog } from './Dialog.jsx'
+import { Dialog, DialogTextInput } from './Dialog.jsx'
 import { errorMessage } from './format.js'
 
 /** The copy and confirmation label for one dialog kind. */
@@ -149,25 +149,29 @@ export function BranchDialog({
   return (
     <Dialog
       titleId="vcs-branch-dialog-title"
+      title={t(copy.title)}
       busy={busy}
+      blocked={blocked}
+      error={unmerged ? null : error}
+      busyLabel={t('branch.working')}
+      t={t}
+      cancelRef={cancelRef}
+      cancelAutofocus={!naming}
+      canSubmit={canSubmit}
+      danger={destructive}
+      confirmLabel={confirmLabel}
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <h2 className="vcs-dialog-title" id="vcs-branch-dialog-title">{t(copy.title)}</h2>
       {request.kind === 'rename' ? (
         <>
           <p className="vcs-dialog-text">{t('branch.renameText', { branch: request.branch })}</p>
           <label className="vcs-dialog-label" htmlFor="vcs-branch-name">{t('branch.newName')}</label>
-          <input
+          <DialogTextInput
             id="vcs-branch-name"
-            className="vcs-dialog-input"
-            type="text"
             value={name}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="off"
             disabled={busy}
-            data-autofocus=""
+            autoFocusTarget
             onChange={event => { setName(event.currentTarget.value) }}
           />
         </>
@@ -188,16 +192,11 @@ export function BranchDialog({
             )}
           </p>
           <label className="vcs-dialog-label" htmlFor="vcs-branch-name">{t('branch.localName')}</label>
-          <input
+          <DialogTextInput
             id="vcs-branch-name"
-            className="vcs-dialog-input"
-            type="text"
             value={name}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="off"
             disabled={busy}
-            data-autofocus=""
+            autoFocusTarget
             onChange={event => {
               setName(event.currentTarget.value)
               if (fastForward) setFastForward(false)
@@ -246,24 +245,6 @@ export function BranchDialog({
       {request.kind === 'pull-remote' ? (
         <p className="vcs-dialog-text">{t('branch.pullText', { branch: request.branch, current: request.current ?? '' })}</p>
       ) : null}
-      {error !== null && !unmerged ? (
-        <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p>
-      ) : null}
-      {busy ? <p className="vcs-dialog-busy" role="status">{t('branch.working')}</p> : null}
-      {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
-      <div className="vcs-dialog-actions">
-        <button ref={cancelRef} type="button" className="vcs-button" data-autofocus={naming ? undefined : ''} disabled={busy} onClick={onCancel}>
-          {t('branch.cancel')}
-        </button>
-        <button
-          type="submit"
-          className={`vcs-button${destructive ? ' vcs-button-danger' : ''}`}
-          aria-disabled={!canSubmit ? 'true' : undefined}
-          aria-busy={busy ? 'true' : undefined}
-        >
-          {confirmLabel}
-        </button>
-      </div>
     </Dialog>
   )
 }

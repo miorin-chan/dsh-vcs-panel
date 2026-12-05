@@ -251,14 +251,14 @@ async function restoreEntries(
 
 /** In-memory history for the lifetime of one Git backend. A record stores only changed entries. */
 export class StageHistory {
-  readonly ctx: import('@deepseek-ai/cordis').Context
-  readonly git: import('./git.js').GitRunner
+  readonly ctx: Context
+  readonly git: GitRunner
   #trees = new Map<string, TreeHistory>()
   #bytes = 0
   #sequence = 0
   #replaying = new Set<string>()
 
-  constructor(ctx: import('@deepseek-ai/cordis').Context, git: import('./git.js').GitRunner) {
+  constructor(ctx: Context, git: GitRunner) {
     this.ctx = ctx
     this.git = git
   }

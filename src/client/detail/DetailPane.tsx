@@ -22,7 +22,7 @@ import { messageBody } from '../history/commits.js'
 import { worktreeSummary } from '../history/timeline-model.js'
 import {
   BackIcon, BranchIcon, Button, CheckIcon, CompareSplitIcon, CopyIcon, FoldIcon, IconButton,
-  NowrapIcon, RefBadge, StagingLayoutIcon, StashIcon, UntrackedStat, WorkingCopyBadge, WrapIcon,
+  LineStat, NowrapIcon, RefBadge, StagingLayoutIcon, StashIcon, UntrackedStat, WorkingCopyBadge, WrapIcon,
 } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
@@ -30,7 +30,7 @@ import { buildNodeRows, summarizeEntries } from './tree.js'
 import type { DirRow, GroupRow, NavRow, UntrackedChild } from './tree.js'
 import {
   SPLIT_MIN_WIDTH, allFileFolds, budgetFolds, commitSummary, comparisonBase,
-  expandedFileFolds, hasUnfoldedFile, mergedWorktreeGroups, revisionGroups, streamSections, worktreeGroups,
+  expandedFileFolds, hasUnfoldedFile, mergedWorktreeGroups, rememberLru, revisionGroups, streamSections, worktreeGroups,
 } from './detail.js'
 import { ChangeTree } from './ChangeTree.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion } from './ChangeTree.js'
@@ -169,7 +169,7 @@ function CommitHeader({ reading, summary, copyLabels, onSelectCommit, isLoaded, 
   return (
     <header className="vcs-node-header">
       <div className="vcs-node-heading">
-        <WorkingCopyBadge labels={copyLabels} title={t('commit.workingCopy')} />
+        <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
         <h2 className="vcs-node-title">{subject === '' ? t('commit.noDescription') : subject}</h2>
       </div>
       {reading.status === 'error' ? (
@@ -280,18 +280,6 @@ const DETAIL_CACHE_LIMIT = 200
 
 export function detailCacheKey(repo: string, node: string, revision: number): string {
   return `${repo}|${node}|${revision}`
-}
-
-/** Store one revision detail, evicting the oldest past the shared limit. */
-function rememberDetail(cache: Map<string, RevisionState> | null | undefined, key: string, value: RevisionState): void {
-  if (cache === undefined || cache === null) return
-  cache.delete(key)
-  cache.set(key, value)
-  while (cache.size > DETAIL_CACHE_LIMIT) {
-    const oldest = cache.keys().next().value
-    if (oldest === undefined) return
-    cache.delete(oldest)
-  }
 }
 
 /** The status read state the working-tree header distinguishes. */
@@ -429,7 +417,7 @@ export function DetailPane({
         return
       }
       const next: RevisionState = { status: 'ready', detail, truncated: truncated === true, error: null }
-      rememberDetail(detailCache, cacheKey, next)
+      rememberLru(detailCache, cacheKey, next, DETAIL_CACHE_LIMIT)
       setReading(next)
     }).catch((error: ApiFailure) => {
       if (error?.name === 'AbortError' || controller.signal.aborted) return
@@ -603,8 +591,7 @@ export function DetailPane({
     <>
       <span className="vcs-dim">{formatPlural(t, 'detail.fileCount', summaryCounts.changed, locale)}</span>
       <UntrackedStat added={summaryCounts.untrackedAdded} t={t} locale={locale} />
-      {summaryCounts.added > 0 ? <span className="vcs-add">+{formatCount(summaryCounts.added, locale)}</span> : null}
-      {summaryCounts.deleted > 0 ? <span className="vcs-del">−{formatCount(summaryCounts.deleted, locale)}</span> : null}
+      <LineStat added={summaryCounts.added} deleted={summaryCounts.deleted} locale={locale} />
     </>
   ) : null
   const files = stash?.files ?? commit?.files
@@ -612,8 +599,7 @@ export function DetailPane({
   const revisionStat = counts === null ? null : (
     <span className="vcs-detail-stat">
       <span className="vcs-dim">{formatPlural(t, 'detail.fileCount', counts.count, locale)}</span>
-      {counts.added > 0 ? <span className="vcs-add">+{formatCount(counts.added, locale)}</span> : null}
-      {counts.deleted > 0 ? <span className="vcs-del">−{formatCount(counts.deleted, locale)}</span> : null}
+      <LineStat added={counts.added} deleted={counts.deleted} locale={locale} />
     </span>
   )
   const stashSource = stashEntry ?? stash
@@ -656,7 +642,7 @@ export function DetailPane({
           </>
         ) : (
           <>
-            <WorkingCopyBadge labels={copyLabels} title={t('commit.workingCopy')} />
+            <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
             <ShaButton sha={commit?.sha ?? summary?.sha ?? node} t={t} />
             {typeof commit?.changeId === 'string' && commit.changeId !== '' ? (
               <code className="vcs-detail-change" title={t('commit.changeId')}>{shortChangeId(commit.changeId)}</code>

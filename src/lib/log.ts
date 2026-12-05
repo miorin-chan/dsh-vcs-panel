@@ -5,6 +5,8 @@
  * any character git allows without the record becoming ambiguous.
  */
 
+import { isFullSha } from './paths.js'
+
 const NUL = String.fromCharCode(0)
 
 /** Largest page the log route returns. */
@@ -178,7 +180,7 @@ export function parseLog(text: string): LogCommit[] {
     const fields = line.split(NUL)
     if (fields.length < 6) continue
     const [sha, parents, author, seconds, subject, decoration, committerSeconds] = fields
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(sha)) continue
+    if (!isFullSha(sha)) continue
     commits.push({
       sha,
       parents: parents === '' ? [] : parents.split(' '),

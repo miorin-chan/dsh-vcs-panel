@@ -12,10 +12,47 @@
 import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../lib/activity.js'
+import type { CommitFile } from '../lib/commit.js'
+import type { DiffHunk } from '../lib/diff.js'
+import type { FetchAnswer } from '../lib/fetch-schedule.js'
 import type { CommitNode as HistoryCommit, VcsRef } from '../lib/log.js'
 import type { OverviewRepository } from './overview/model.js'
+import type {
+  ConfigBackendEntry as RepositoryConfigBackend,
+  ConfigPathEntry as RepositoryConfigPath,
+  RepositoryConfigDescription as RepositoryConfigAnswer,
+  RepositorySource,
+} from '../lib/repositories.js'
+import type { StageSummary } from '../lib/stage-history.js'
 import type { StashBlockInfo, StashCheck, StashDetailAnswer, StashEntry, StashMode, StashPaths, StashRequest, StashResult } from '../lib/stash-types.js'
+import type { FileEntry, StatusBranch, StatusGroups as LibStatusGroups } from '../lib/status.js'
+import type { VcsCapabilities, VcsRange } from '../lib/vcs/capabilities.js'
+import type {
+  BranchListing as BranchesAnswer,
+  RemoteListing as RemotesAnswer,
+  SyncAnswer,
+  UntrackedListing as UntrackedAnswer,
+  WorkingCopySummary,
+} from '../lib/vcs/index.js'
 import { stashFailureFields } from './stash.js'
+import { isRecord } from './state.js'
+
+export type {
+  BranchesAnswer,
+  CommitFile,
+  DiffHunk,
+  FetchAnswer,
+  FileEntry,
+  RemotesAnswer,
+  RepositoryConfigAnswer,
+  RepositoryConfigBackend,
+  RepositoryConfigPath,
+  RepositorySource,
+  StatusBranch,
+  SyncAnswer,
+  UntrackedAnswer,
+  VcsRef,
+}
 
 /** The parts of a thrown failure the panel reads. */
 export interface ApiFailure {
@@ -83,52 +120,12 @@ export interface ApiOptions {
 }
 
 /** One history range the panel may ask for. */
-export interface HistoryRange {
-  readonly value: string
-  readonly label: string
-  readonly title: string
-}
+export type HistoryRange = Readonly<VcsRange>
 
 /** What the client may assume about one version control model. */
-export interface RepositoryCapabilities {
-  readonly id: string
-  readonly name: string
-  /** `row` puts the working tree above the commits; `commit` makes it a row. */
-  readonly workingCopy: 'row' | 'commit'
-  /** The stable node token of the working copy, when it is a commit. */
-  readonly workingCopyNode: string | null
-  /** Whether the status has three groups rather than one changes group. */
-  readonly staging: boolean
-  /** Whether files and selected lines can be staged and unstaged. */
-  readonly stageOps: boolean
-  /** Whether untracked directories can be expanded on demand. */
-  readonly untracked: boolean
-  /** Whether commits have a stable change id. */
-  readonly changeId: boolean
-  /** Whether the branch reports ahead/behind counts. */
-  readonly aheadBehind: boolean
-  /** Whether reading may write backend bookkeeping. */
-  readonly snapshots: boolean
-  /** Whether the branch can sync with its upstream. */
-  readonly sync: boolean
-  /** Whether local branches can be listed and checked out from the header. */
-  readonly branchSwitch: boolean
-  /** Whether the branch menus' writes are available. */
-  readonly branchOps: boolean
-  /** Whether the tag menu's writes are available. */
-  readonly tagOps: boolean
-  /** Whether the commit menu's writes are available. */
-  readonly commitOps: boolean
-  /** Whether Git stash rows, detail, and writes are available. */
-  readonly stashOps: boolean
-  readonly worktreeCreate?: boolean
-  readonly worktreeRemove?: boolean
-  readonly worktreeForget?: boolean
-  /** History ranges, in menu order. */
-  readonly ranges: readonly HistoryRange[]
-  /** The range the panel starts in. */
-  readonly defaultRange: string
-}
+export type RepositoryCapabilities =
+  & Readonly<Omit<VcsCapabilities, 'worktreeCreate' | 'worktreeRemove' | 'worktreeForget'>>
+  & { readonly worktreeCreate?: boolean; readonly worktreeRemove?: boolean; readonly worktreeForget?: boolean }
 
 /** One checkout of a repository. */
 export interface WorktreeInfo {
@@ -162,12 +159,6 @@ export type WorktreeRequest = WorktreeCreateRequest | ({ action: WorktreeRemoval
   | { expectedBranch: string | null; expectedHead?: string }
 ))
 
-/** Where discovery found a repository. */
-export interface RepositorySource {
-  kind: 'default' | 'repository' | 'directory'
-  path?: string
-}
-
 /** One repository the Session may show. */
 export interface RepositoryInfo {
   /** Absolute repository root. */
@@ -197,93 +188,17 @@ export interface RepositoriesAnswer {
   configError?: string
 }
 
-export type { VcsRef } from '../lib/log.js'
-
-/** One row the change tree renders. */
-export interface FileEntry {
-  /** Repository-relative path. */
-  path: string
-  /** The letter this row shows. */
-  status: string
-  /** Rename or copy source, on the side that reports R or C. */
-  origPath?: string
-  /** Lines added. */
-  added: number
-  /** Lines deleted. */
-  deleted: number
-  /** True when the backend cannot render a textual diff. */
-  binary?: boolean
-  /** True for an untracked file. */
-  untracked?: boolean
-  /** True for an untracked directory row. */
-  directory?: boolean
-  /** True for a conflicted path. */
-  conflict?: boolean
-  /** True when the other side also lists this path. */
-  partiallyStaged?: boolean
-}
-
-/**
- * The three groups a Git status serves.
- *
- * A backend without staging groups omits them; readers default a missing group
- * to an empty list.
- */
-export interface StatusGroups {
-  staged?: FileEntry[]
-  unstaged?: FileEntry[]
-  untracked?: FileEntry[]
-}
-
-/** The branch facts a status read reports. */
-export interface StatusBranch {
-  name: string | null
-  oid: string | null
-  detached: boolean
-  unborn: boolean
-  upstream: string | null
-  ahead: number
-  behind: number
-}
+/** The three groups a Git status serves; backends without staging omit them. */
+export type StatusGroups = Partial<LibStatusGroups>
 
 /** The working-copy commit a snapshotting backend reports. */
-export interface WorkingCopyStatus {
-  /** Stable node token for the working-copy commit. */
-  node: string
-  /** Full commit id. */
-  commitId: string
-  /** Short change id, when the backend has one. */
+export type WorkingCopyStatus = Omit<WorkingCopySummary, 'changeId' | 'refs'> & {
   changeId: string | null | undefined
-  /** Full parent commit ids. */
-  parents: string[]
-  /** Ref badges pointing at the commit. */
   refs: VcsRef[]
-  /** First description line. */
-  subject: string
-  /** Author name. */
-  author: string
-  /** Author time in epoch milliseconds, or NaN. */
-  authorTime: number
-  /** True when the commit changes nothing. */
-  empty: boolean
-  /** True when the commit has unresolved conflicts. */
-  conflict: boolean
-  /** Per-file totals for the change tree's header. */
-  summary: {
-    changed: number
-    added: number
-    deleted: number
-  }
 }
 
 /** One staging write the undo and redo controls name. */
-export interface StageHistoryEntry {
-  id: string
-  scope: string
-  path: string
-  lineCount?: number
-  fileCount?: number
-}
+export type StageHistoryEntry = Omit<StageSummary, 'scope'> & { scope: string }
 
 /** The staging writes the undo and redo controls can replay. */
 export interface StageHistoryAnswer {
@@ -316,26 +231,6 @@ export interface StatusData {
   workingCopy?: WorkingCopyStatus
   /** The background revision this read belongs to, attached by the view. */
   backgroundRevision?: number
-}
-
-/** Direct children of one untracked directory. */
-export interface UntrackedAnswer {
-  path: string
-  entries: Array<{
-    name: string
-    path: string
-    type: 'directory' | 'file'
-  }>
-  truncated: boolean
-}
-
-/** One hunk of a served comparison. */
-export interface DiffHunk {
-  oldStart: number
-  oldLines: number
-  newStart: number
-  newLines: number
-  lines: string[]
 }
 
 /** The comparison one file asks `vcs.diff` for. */
@@ -382,16 +277,6 @@ export interface CommitNode extends HistoryCommit {
   workingCopies?: WorktreeInfo[]
 }
 
-/** One changed file of one commit. */
-export interface CommitFile {
-  path: string
-  status: string
-  origPath?: string
-  added: number
-  deleted: number
-  binary: boolean
-}
-
 /** One commit's metadata and changed files. */
 export interface CommitDetail extends CommitNode {
   committer: string
@@ -431,39 +316,7 @@ export interface LogQuery {
   worktrees?: string[]
 }
 
-/** The answer to one branch listing. */
-export interface BranchesAnswer {
-  branches: Array<{
-    name: string
-    current: boolean
-    occupied?: boolean
-  }>
-  truncated: boolean
-}
-
-/** The answer to one remote listing. */
-export interface RemotesAnswer {
-  remotes: string[]
-  truncated: boolean
-}
-
 export type FetchRequest = { mode: 'auto' } | { mode: 'manual'; remote?: string }
-
-export interface FetchAnswer {
-  outcome: 'fetched' | 'skipped'
-  remote?: string
-  remotes?: string[]
-  nextEligibleAt?: number
-}
-
-/** What one sync moved. */
-export interface SyncAnswer {
-  upstream: string
-  pulled: number
-  pushed: number
-  rebased?: boolean
-  published?: boolean
-}
 
 /** The checked-out branch a switch landed on. */
 export interface SwitchAnswer {
@@ -494,28 +347,6 @@ export interface StageRequest {
 /** The paths one staging write changed. */
 export interface StageAnswer {
   paths?: string[]
-}
-
-/** One configured path of the discovery configuration. */
-export interface RepositoryConfigPath {
-  path: string
-  available: boolean
-}
-
-/** One backend preference of the discovery configuration. */
-export interface RepositoryConfigBackend {
-  path: string
-  vcs: string
-  available: boolean
-}
-
-/** The discovery configuration one Session uses. */
-export interface RepositoryConfigAnswer {
-  scanDirectories: RepositoryConfigPath[]
-  repositories: RepositoryConfigPath[]
-  backends: RepositoryConfigBackend[]
-  revision: string
-  error?: string
 }
 
 /** One repository a candidate path would contribute. */
@@ -573,15 +404,7 @@ export interface TagOpAnswer {
 
 /** One commit action the menu can run. */
 export type CommitMenuAction =
-  | 'tag'
-  | 'branch'
-  | 'checkout'
-  | 'cherry-pick'
-  | 'revert'
-  | 'drop'
-  | 'merge'
-  | 'rebase'
-  | 'reset'
+  | 'tag' | 'branch' | 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase' | 'reset'
 
 /** The target one commit action acts on. */
 export interface CommitOpTarget {
@@ -681,11 +504,6 @@ export interface Api {
   worktree(repo: string, request: WorktreeRequest): Promise<{ path: string }>
 }
 
-/** Whether a decoded body is an object or array, as the route answers always are. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object'
-}
-
 /**
  * Build the query string for one request.
  * @param params - query values.
@@ -760,20 +578,10 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
     return body as Record<string, unknown>
   }
 
-  /**
-   * One JSON read.
-   *
-   * The Host answers with the JSON the calling method declares; `decode`
-   * validates only that the body is an object.
-   * @param path - exact Host route path.
-   * @param params - query values.
-   * @param signal - cancellation.
-   * @returns the decoded body.
-   */
-  async function get<T>(path: string, params: QueryParams, signal?: AbortSignal): Promise<T> {
-    let response: Response
+  /** Send one GET request with standard credentials, caching, and abort normalization. */
+  async function rawGet(path: string, params: QueryParams, signal?: AbortSignal): Promise<Response> {
     try {
-      response = await fetchImpl(`${base}${path}${queryString({ sessionId, ...params })}`, {
+      return await fetchImpl(`${base}${path}${queryString({ sessionId, ...params })}`, {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
@@ -783,7 +591,11 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
       if (isAborted(error, signal)) throw toAbortError(error)
       throw new ApiError('network', 'The version control panel could not reach the Host.', 0)
     }
-    return await decode(response, signal) as T
+  }
+
+  /** One JSON read. */
+  async function get<T>(path: string, params: QueryParams, signal?: AbortSignal): Promise<T> {
+    return await decode(await rawGet(path, params, signal), signal) as T
   }
 
   /**
@@ -818,18 +630,7 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
     },
 
     async overview(onLine, { repo, signal } = {}) {
-      let response: Response
-      try {
-        response = await fetchImpl(`${base}/api/vcs.overview${queryString({ sessionId, repo })}`, {
-          method: 'GET',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          signal: signal ?? undefined,
-        })
-      } catch (error) {
-        if (isAborted(error, signal)) throw toAbortError(error)
-        throw new ApiError('network', 'The version control panel could not reach the Host.', 0)
-      }
+      const response = await rawGet('/api/vcs.overview', { repo }, signal)
       if (!response.ok || response.body === null) {
         await decode(response, signal)
         throw new ApiError('internal', 'The version control response could not be read.', response.status)
@@ -993,23 +794,14 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
 
     branchOp(repo, action, target) {
       return post('/api/vcs.branch', {
-        repo,
-        action,
-        branch: target.branch,
-        name: target.name,
-        local: target.local,
+        repo, action, ...target,
         force: target.force === true ? true : undefined,
         fastForward: target.fastForward === true ? true : undefined,
       })
     },
 
     tagOp(repo, action, target) {
-      return post('/api/vcs.tag', {
-        repo,
-        action,
-        tag: target.tag,
-        remote: target.remote,
-      })
+      return post('/api/vcs.tag', { repo, action, ...target })
     },
 
     worktree(repo, request) {
@@ -1018,13 +810,8 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
 
     commitOp(repo, action, target) {
       return post('/api/vcs.commit-op', {
-        repo,
-        action,
-        sha: target.sha,
-        name: target.name,
-        message: target.message,
+        repo, action, ...target,
         checkout: target.checkout === true ? true : undefined,
-        mode: target.mode,
       })
     },
   }

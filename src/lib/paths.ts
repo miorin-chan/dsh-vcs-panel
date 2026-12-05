@@ -101,6 +101,11 @@ export function sameRepoPath(a: string, b: string): boolean {
   return fold(a) === fold(b)
 }
 
+/** Prefix a validated repository-relative path with Git's `literal` pathspec magic. */
+export function literalPathspec(path: string): string {
+  return `:(literal)${path}`
+}
+
 /**
  * The last segment of an absolute directory path, for the repository selector.
  * @param path - absolute repository root.

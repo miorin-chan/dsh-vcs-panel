@@ -43,6 +43,25 @@ export function parseJjWorkspaces(stdout: string): JjWorkspaceRecord[] {
   })
 }
 
+/** Read a UTF-8 pointer file under `baseDir` (up to 16 KiB) and canonicalize its target directory. */
+export async function readJjPointerTarget(
+  ctx: Context,
+  baseDir: string,
+  name: string,
+  signal?: AbortSignal,
+  allowDirectory = false,
+): Promise<string | null> {
+  const target = await ctx.fs.resolve(join(baseDir, name), { signal })
+  const info = await ctx.fs.stat(target, signal)
+  if (allowDirectory && info?.type === 'directory') return ctx.fs.processPath(target)
+  if (info?.type !== 'file' || (info.size !== undefined && info.size > REPO_LINK_BYTES)) return null
+  const bytes = await ctx.fs.readBytes(target, signal, REPO_LINK_BYTES)
+  const pointer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  // Do not trim: spaces and newlines can be part of a workspace's path.
+  if (pointer === '' || pointer.includes('\0')) return null
+  return canonicalDirectory(ctx, resolve(baseDir, pointer), signal)
+}
+
 /**
  * The primary .jj/repo is a directory; a linked workspace records a path
  * relative to .jj (or an absolute path) in a regular .jj/repo file.
@@ -54,16 +73,7 @@ export async function jjCommonDirAt(
 ): Promise<string | null> {
   try {
     const jjDir = await canonicalDirectory(ctx, join(root, '.jj'), signal)
-    if (jjDir === null) return null
-    const repo = await ctx.fs.resolve(join(jjDir, 'repo'), { signal })
-    const info = await ctx.fs.stat(repo, signal)
-    if (info?.type === 'directory') return ctx.fs.processPath(repo)
-    if (info?.type !== 'file' || (info.size !== undefined && info.size > REPO_LINK_BYTES)) return null
-    const bytes = await ctx.fs.readBytes(repo, signal, REPO_LINK_BYTES)
-    const pointer = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-    // Do not trim: spaces and newlines can be part of a workspace's path.
-    if (pointer === '' || pointer.includes('\0')) return null
-    return await canonicalDirectory(ctx, resolve(jjDir, pointer), signal)
+    return jjDir === null ? null : await readJjPointerTarget(ctx, jjDir, 'repo', signal, true)
   } catch {
     if (signal?.aborted) throw abortError()
     return null

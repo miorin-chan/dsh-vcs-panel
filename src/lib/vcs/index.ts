@@ -21,6 +21,7 @@ import type { SyncMode } from '../sync.js'
 import type { Limiter, OverviewRepository, UnlistedRoots } from '../overview.js'
 import type { JjRef } from '../jujutsu.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../stash-types.js'
+import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../staging.js'
 import type { StatusBranch, StatusGroups } from '../status.js'
 import type { Worktree, WorktreeOptions } from '../worktrees.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
@@ -84,8 +85,8 @@ export interface VcsStatus {
 
 /** One history page request. */
 export interface LogPage {
-  /** Range value; the backend's default when absent. */
-  ref?: unknown
+  /** Range value validated by the route. */
+  ref: string
   /** Requested page size. */
   limit: number
   /** Requested offset. */
@@ -110,13 +111,13 @@ export interface LogPageAnswer {
 /** One comparison request. */
 export interface DiffTarget {
   /** `staged`, `unstaged`, `untracked`, `commit`, `stash`, or `stash-untracked`. */
-  scope: unknown
+  scope: string
   /** Repository-relative file path. */
-  path: unknown
+  path: string
   /** Rename source, when the client saw one. */
-  oldPath?: unknown
+  oldPath?: string
   /** Commit id, for a commit comparison. */
-  rev?: unknown
+  rev?: string | null
   /** True for a read-only worktree preview. */
   readOnly?: boolean
 }
@@ -138,7 +139,7 @@ export interface TextDiffAnswer extends DiffComparison {
   /** Shared-side object id the comparison saw, when known. */
   indexOid?: string
   /** Patch a line-staging write is checked against. */
-  stagingPatch?: unknown
+  stagingPatch?: StagingPatch
   /** True when selected lines can be staged from this comparison. */
   lineStaging?: true
   /** Fingerprint of the staging patch. */
@@ -176,21 +177,10 @@ export interface UntrackedEntry {
   type: 'directory' | 'file'
 }
 
-/** One staging write target: files, or one path with an optional line selection. */
-export interface StagingTarget {
-  /** `staged`, `unstaged`, or `untracked`. */
-  scope?: unknown
-  /** Repository-relative path. */
-  path?: unknown
-  /** Rename source. */
-  oldPath?: unknown
-  /** Fingerprint of the comparison the selection was made on. */
-  fingerprint?: unknown
-  /** Selected changed-line addresses. */
-  lines?: unknown
-  /** Whole files to move. */
-  files?: unknown
-}
+/** One validated staging write: whole files, or one path with optional line addresses. */
+export type GitStageTarget =
+  | (StagingTargetRequest & { fingerprint?: string, lines?: StagedLineAddress[], files?: undefined })
+  | StagingFilesRequest
 
 /** One staging-history replay request. */
 export interface ReplayOperation {
@@ -277,7 +267,7 @@ export interface VcsBackend {
   /** The staging history's undo and redo tips. */
   stageHistoryTips?(root: string): unknown
   /** Move files or selected lines into the index, or out of it. */
-  stage?(root: string, target: StagingTarget, signal: AbortSignal): Promise<unknown>
+  stage?(root: string, target: GitStageTarget, signal: AbortSignal): Promise<unknown>
   /** Replay one staging-history entry. */
   replayStage?(root: string, operation: ReplayOperation, signal: AbortSignal): Promise<unknown>
   /** Run one index write with history recording around it. */
@@ -308,16 +298,6 @@ export interface VcsBackend {
   unlisted?(cwd: string, listed: { commons: readonly string[], roots: readonly string[] }, signal: AbortSignal): Promise<UnlistedRoots>
 }
 
-/** One backend's discovery definition. */
-export interface VcsBackendDefinition {
-  /** Backend id. */
-  id: string
-  /** Directory that marks a repository root for this backend. */
-  marker: string
-  /** Instantiate the backend for one Host context. */
-  create(ctx: Context): VcsBackend
-}
-
 /** The instantiated backends for one Host context, by id. */
 export interface BackendRegistry {
   /** The backend with this id, or undefined when this build has none. */
@@ -326,16 +306,11 @@ export interface BackendRegistry {
   list(): VcsBackend[]
 }
 
-/** Backends in precedence order; the marker is enough to identify one. */
-export const VCS_BACKENDS: readonly VcsBackendDefinition[] = Object.freeze([
-  Object.freeze({ id: 'jujutsu', marker: '.jj', create: (ctx: Context) => new JujutsuBackend(ctx) }),
-  Object.freeze({ id: 'git', marker: '.git', create: (ctx: Context) => new GitBackend(ctx) }),
+/** Markers discovery tests, in precedence order. */
+export const VCS_MARKERS: readonly { vcs: string, marker: string }[] = Object.freeze([
+  Object.freeze({ vcs: 'jujutsu', marker: '.jj' }),
+  Object.freeze({ vcs: 'git', marker: '.git' }),
 ])
-
-/** Markers discovery tests, in the same precedence order. */
-export const VCS_MARKERS: readonly { vcs: string, marker: string }[] = Object.freeze(
-  VCS_BACKENDS.map(backend => Object.freeze({ vcs: backend.id, marker: backend.marker })),
-)
 
 /**
  * Instantiate every backend once for one Host context.
@@ -343,7 +318,10 @@ export const VCS_MARKERS: readonly { vcs: string, marker: string }[] = Object.fr
  * @returns the registry.
  */
 export function createBackends(ctx: Context): BackendRegistry {
-  const instances = new Map<string, VcsBackend>(VCS_BACKENDS.map(backend => [backend.id, backend.create(ctx)]))
+  const instances = new Map<string, VcsBackend>([
+    ['jujutsu', new JujutsuBackend(ctx)],
+    ['git', new GitBackend(ctx)],
+  ])
   return {
     get: (id: string) => instances.get(id),
     list: () => [...instances.values()],

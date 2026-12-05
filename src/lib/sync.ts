@@ -18,7 +18,7 @@ import type { SyncAnswer } from './vcs/index.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import { badRequest, VcsError } from './errors.js'
 import { configValue, listUsableRemotes, readBranchUpstream, redactDetail, runPorcelainPush } from './git-utils.js'
-import { commitAt, rebaseCurrentOntoRevision, validateRefFormat } from './ref-utils.js'
+import { commitAt, rebaseCurrentOntoRevision, validateBranchName } from './ref-utils.js'
 
 export type SyncMode = 'sync' | 'pull' | 'pull-rebase' | 'push'
 
@@ -207,14 +207,7 @@ async function pushCheckedOutBranch(git: GitRunner, root: string, signal: AbortS
     throw new VcsError('no-upstream', 'This branch has an upstream push cannot use.')
   }
 
-  await validateRefFormat(
-    git,
-    root,
-    `refs/heads/${branch}`,
-    'branch-invalid',
-    'That branch name is not a valid branch name.',
-    signal,
-  )
+  await validateBranchName(git, root, branch, signal, 'That branch name is not a valid branch name.')
   const targetRemote = await resolvePublishRemote(git, root, signal)
   const newCommits = await countCommits(git, root, ['HEAD', '--not', `--remotes=${targetRemote}`], signal)
   const { pushed } = await runPorcelainPush(git, root, {

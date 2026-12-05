@@ -7,10 +7,10 @@ import { STASH_MESSAGE_MAX } from '../lib/stash-types.js'
 import type { Api, ApiFailure } from './api.js'
 import { failureOf } from './api.js'
 import { validNewBranchName } from './branch.js'
-import { Dialog } from './Dialog.jsx'
-import { errorMessage, formatCount, formatPlural, shortSha } from './format.js'
+import { Dialog, DialogTextInput } from './Dialog.jsx'
+import { formatPlural, shortSha } from './format.js'
 import { STASH_BLOCK_COPY, stashCheckView } from './stash.js'
-import { CheckIcon, RefBadge } from './ui.jsx'
+import { CheckIcon, LineStat, RefBadge } from './ui.jsx'
 import type { StashDialogRequest } from './useRepoActions.js'
 
 const COPY = {
@@ -128,15 +128,31 @@ export function StashDialog({
   }
 
   return (
-    <Dialog titleId="vcs-stash-dialog-title" busy={busy} onCancel={onCancel} onSubmit={submit} className="vcs-stash-dialog">
-      <h2 className="vcs-dialog-title" id="vcs-stash-dialog-title">{t(COPY[kind].title)}</h2>
+    <Dialog
+      titleId="vcs-stash-dialog-title"
+      title={t(COPY[kind].title)}
+      busy={busy}
+      blocked={blocked}
+      error={failure}
+      busyLabel={t('stash.working')}
+      t={t}
+      extraAction={kind === 'apply' && view.offerBranch
+        ? <button type="button" className="vcs-button" disabled={busy} onClick={onBranch}>{t('stash.branch')}</button>
+        : null}
+      cancelAutofocus={kind === 'apply' || kind === 'drop'}
+      canSubmit={canConfirm}
+      danger={kind === 'drop'}
+      confirmLabel={t(COPY[kind].confirm)}
+      onCancel={onCancel}
+      onSubmit={submit}
+      className="vcs-stash-dialog"
+    >
       {kind === 'push' ? (
         <>
           <p className="vcs-dialog-commit">
             <span title={detached}>{detached}</span>
             <span>{formatPlural(t, 'detail.fileCount', toSave, locale)}</span>
-            {added > 0 ? <span className="vcs-add">+{formatCount(added, locale)}</span> : null}
-            {request.summary.deleted > 0 ? <span className="vcs-del">−{formatCount(request.summary.deleted, locale)}</span> : null}
+            <LineStat added={added} deleted={request.summary.deleted} locale={locale} />
           </p>
           <label className="vcs-dialog-label" htmlFor="vcs-stash-message">{t('stash.message')}</label>
           <input id="vcs-stash-message" className="vcs-dialog-input" type="text" value={message} maxLength={STASH_MESSAGE_MAX}
@@ -172,8 +188,7 @@ export function StashDialog({
           {kind === 'branch' ? (
             <>
               <label className="vcs-dialog-label" htmlFor="vcs-stash-branch">{t('stash.branchName')}</label>
-              <input id="vcs-stash-branch" className="vcs-dialog-input" type="text" value={name}
-                autoComplete="off" spellCheck={false} autoCapitalize="off" data-autofocus="" disabled={busy}
+              <DialogTextInput id="vcs-stash-branch" value={name} autoFocusTarget disabled={busy}
                 aria-invalid={name.trim() !== '' && !validName || undefined}
                 onChange={event => { setName(event.currentTarget.value) }} />
               <p className="vcs-dialog-text">{t('stash.branchBody', { base: shortSha(request.stash.base) })}</p>
@@ -202,15 +217,6 @@ export function StashDialog({
           ) : null}
         </>
       )}
-      {failure === null ? null : <p className="vcs-dialog-error" role="alert">{errorMessage(t, failure)}</p>}
-      {busy || blocked ? <p className="vcs-dialog-busy" role="status">{t(busy ? 'stash.working' : 'error.busy')}</p> : null}
-      <div className="vcs-dialog-actions">
-        {kind === 'apply' && view.offerBranch ? <button type="button" className="vcs-button" disabled={busy} onClick={onBranch}>{t('stash.branch')}</button> : null}
-        <button type="button" className="vcs-button" data-autofocus={kind === 'apply' || kind === 'drop' ? '' : undefined}
-          disabled={busy} onClick={onCancel}>{t('branch.cancel')}</button>
-        <button type="submit" className={kind === 'drop' ? 'vcs-button vcs-button-danger' : 'vcs-button'}
-          aria-disabled={!canConfirm || undefined} aria-busy={busy || undefined}>{t(COPY[kind].confirm)}</button>
-      </div>
     </Dialog>
   )
 }

@@ -14,11 +14,9 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 import type { ApiFailure } from './api.js'
 import type { DialogConfirmValues, CommitDialogRequest } from './useRepoActions.js'
-import { Dialog } from './Dialog.jsx'
-import { errorMessage } from './format.js'
+import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { COMMIT_BUSY_KEYS } from './commit.js'
 import { validNewBranchName } from './branch.js'
-import { Chevron } from './ui.jsx'
 
 /** Copy for each commit dialog kind. */
 const DIALOG_COPY = {
@@ -28,8 +26,8 @@ const DIALOG_COPY = {
   'cherry-pick': { title: 'commit.cherryPickTitle', text: 'commit.cherryPickText', action: 'commit.cherryPickAction' },
   revert: { title: 'commit.revertTitle', text: 'commit.revertText', action: 'commit.revertAction' },
   drop: { title: 'commit.dropTitle', text: 'commit.dropText', action: 'commit.dropAction' },
-  merge: { title: 'commit.mergeTitle', text: 'commit.mergeText', action: 'commit.mergeAction' },
-  rebase: { title: 'commit.rebaseTitle', text: 'commit.rebaseText', action: 'commit.rebaseAction' },
+  merge: { title: 'branch.mergeTitle', text: 'commit.mergeText', action: 'branch.mergeAction' },
+  rebase: { title: 'branch.rebaseTitle', text: 'commit.rebaseText', action: 'branch.rebaseAction' },
   reset: { title: 'commit.resetTitle', text: 'commit.resetText', action: 'commit.resetAction' },
 }
 
@@ -94,11 +92,19 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
   return (
     <Dialog
       titleId="vcs-commit-dialog-title"
+      title={t(copy.title)}
       busy={busy}
+      blocked={blocked}
+      error={error}
+      busyLabel={t(COMMIT_BUSY_KEYS[request.kind] ?? 'branch.working')}
+      t={t}
+      cancelAutofocus={!needsName && request.kind !== 'reset'}
+      canSubmit={canSubmit}
+      danger={destructive}
+      confirmLabel={t(copy.action)}
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <h2 className="vcs-dialog-title" id="vcs-commit-dialog-title">{t(copy.title)}</h2>
       {typeof request.subject === 'string' && request.subject !== '' ? (
         <p className="vcs-dialog-commit" title={request.subject}>
           <code>{request.shortSha}</code>
@@ -111,27 +117,17 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
       {request.kind === 'tag' ? (
         <>
           <label className="vcs-dialog-label" htmlFor="vcs-tag-name">{t('commit.tagName')}</label>
-          <input
+          <DialogTextInput
             id="vcs-tag-name"
-            className="vcs-dialog-input"
-            type="text"
             value={name}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="off"
             disabled={busy}
-            data-autofocus=""
+            autoFocusTarget
             onChange={event => { setName(event.currentTarget.value) }}
           />
           <label className="vcs-dialog-label" htmlFor="vcs-tag-message">{t('commit.tagMessage')}</label>
-          <input
+          <DialogTextInput
             id="vcs-tag-message"
-            className="vcs-dialog-input"
-            type="text"
             value={message}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="off"
             disabled={busy}
             onChange={event => { setMessage(event.currentTarget.value) }}
           />
@@ -139,17 +135,12 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
       ) : null}
       {request.kind === 'branch' ? (
         <>
-          <label className="vcs-dialog-label" htmlFor="vcs-new-branch-name">{t('commit.branchName')}</label>
-          <input
+          <label className="vcs-dialog-label" htmlFor="vcs-new-branch-name">{t('branch.newName')}</label>
+          <DialogTextInput
             id="vcs-new-branch-name"
-            className="vcs-dialog-input"
-            type="text"
             value={name}
-            spellCheck={false}
-            autoComplete="off"
-            autoCapitalize="off"
             disabled={busy}
-            data-autofocus=""
+            autoFocusTarget
             onChange={event => { setName(event.currentTarget.value) }}
           />
           <label className="vcs-dialog-check" htmlFor="vcs-new-branch-checkout">
@@ -167,46 +158,20 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
       {request.kind === 'reset' ? (
         <>
           <label className="vcs-dialog-label" htmlFor="vcs-reset-mode">{t('commit.resetMode')}</label>
-          <span className="vcs-dialog-select">
-            <select
-              id="vcs-reset-mode"
-              className="vcs-dialog-input"
-              value={mode}
-              disabled={busy}
-              data-autofocus=""
-              onChange={event => { setMode(event.currentTarget.value) }}
-            >
-              {RESET_MODES.map(entry => <option key={entry.value} value={entry.value}>{t(entry.label)}</option>)}
-            </select>
-            <span className="vcs-dialog-select-caret" aria-hidden="true"><Chevron open /></span>
-          </span>
+          <DialogSelect
+            id="vcs-reset-mode"
+            value={mode}
+            disabled={busy}
+            data-autofocus=""
+            onChange={event => { setMode(event.currentTarget.value) }}
+          >
+            {RESET_MODES.map(entry => <option key={entry.value} value={entry.value}>{t(entry.label)}</option>)}
+          </DialogSelect>
           <p className={mode === 'hard' ? 'vcs-dialog-warning' : 'vcs-dialog-busy'} role={mode === 'hard' ? 'alert' : undefined}>
             {t(RESET_HINT_KEYS[mode] ?? 'commit.resetSoftHint')}
           </p>
         </>
       ) : null}
-      {error !== null ? <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p> : null}
-      {busy ? <p className="vcs-dialog-busy" role="status">{t(COMMIT_BUSY_KEYS[request.kind] ?? 'commit.working')}</p> : null}
-      {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
-      <div className="vcs-dialog-actions">
-        <button
-          type="button"
-          className="vcs-button"
-          data-autofocus={needsName || request.kind === 'reset' ? undefined : ''}
-          disabled={busy}
-          onClick={onCancel}
-        >
-          {t('branch.cancel')}
-        </button>
-        <button
-          type="submit"
-          className={`vcs-button${destructive ? ' vcs-button-danger' : ''}`}
-          aria-disabled={!canSubmit ? 'true' : undefined}
-          aria-busy={busy ? 'true' : undefined}
-        >
-          {t(copy.action)}
-        </button>
-      </div>
     </Dialog>
   )
 }

@@ -14,8 +14,9 @@ import type { RepositoryInfo } from '../api.js'
 import { BRANCH_ACTION_META } from '../branch.js'
 import { COMMIT_ACTION_META } from '../commit.js'
 import { formatCount, formatPlural } from '../format.js'
+import { isContextMenuKey } from '../keys.js'
 import { resolveColor } from '../history/layout.js'
-import { SyncButton } from '../ui.jsx'
+import { OpenRepositoryIcon, SyncButton } from '../ui.jsx'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import { repositorySync, tileDirectActions, writeReason } from './directActions.js'
 import type { TileDirectAction } from './directActions.js'
@@ -234,7 +235,7 @@ function ColumnHead({
           </button>
         ) : null}
         <button type="button" className="vcs-icon-button" aria-label={t('tile.openTimeline')} title={t('tile.openTimeline')} onClick={onOpen}>
-          <svg className="vcs-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7.5 8.5" stroke="currentColor" strokeWidth="1.3" /></svg>
+          <OpenRepositoryIcon />
         </button>
       </div>
       <div className="vcs-tile-meta">
@@ -417,7 +418,7 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
                 onSyncMenu(event.currentTarget, event)
               }}
               onKeyDown={!isSync ? undefined : event => {
-                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                if (!isContextMenuKey(event)) return
                 event.preventDefault()
                 event.stopPropagation()
                 const rect = event.currentTarget.getBoundingClientRect()
@@ -538,6 +539,17 @@ export function TiledView({
   const noticeRepo = focused?.repo ?? currentRepo
   const notice = notices.get(noticeRepo)
 
+  const captureChipOrigin = (repo: string, pointerId: string, button: HTMLElement): ActionOrigin => {
+    const chips = Array.from(renderedColumn(repo)?.querySelectorAll<HTMLElement>('[data-pointer-id]') ?? [])
+    const index = chips.findIndex(chip => chip.dataset.pointerId === pointerId)
+    const opener: ActionOrigin = {
+      repo, pointerId, button,
+      successors: index < 0 ? [] : chips.slice(index + 1).map(chip => chip.dataset.pointerId ?? ''),
+    }
+    actionOriginRef.current = opener
+    return opener
+  }
+
   const stop = (event: ReactMouseEvent) => { event.stopPropagation() }
 
   return (
@@ -614,24 +626,12 @@ export function TiledView({
                 onPointerActions(focused, { clientX: box.left, clientY: box.top - 4 }, element)
               }}
               onDirectAction={(action, button) => {
-                const chips = Array.from(renderedColumn(focused.repo)?.querySelectorAll<HTMLElement>('[data-pointer-id]') ?? [])
-                const index = chips.findIndex(chip => chip.dataset.pointerId === focused.id)
-                const opener = {
-                  repo: focused.repo, pointerId: focused.id, button,
-                  successors: index < 0 ? [] : chips.slice(index + 1).map(chip => chip.dataset.pointerId ?? ''),
-                }
-                actionOriginRef.current = opener
+                const opener = captureChipOrigin(focused.repo, focused.id, button)
                 button.focus({ preventScroll: true })
                 onDirectAction(focused, action, () => { restoreActionFocus(opener) })
               }}
               onSyncMenu={(button, point) => {
-                const chips = Array.from(renderedColumn(focused.repo)?.querySelectorAll<HTMLElement>('[data-pointer-id]') ?? [])
-                const index = chips.findIndex(chip => chip.dataset.pointerId === focused.id)
-                const opener = {
-                  repo: focused.repo, pointerId: focused.id, button,
-                  successors: index < 0 ? [] : chips.slice(index + 1).map(chip => chip.dataset.pointerId ?? ''),
-                }
-                actionOriginRef.current = opener
+                const opener = captureChipOrigin(focused.repo, focused.id, button)
                 onSyncMenu({
                   scope: 'repository',
                   repo: focused.repo,

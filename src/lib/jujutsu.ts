@@ -10,6 +10,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 
 import { CommandRunner } from './command.js'
+import { isBinaryDiff } from './diff.js'
+import { isRecord } from './errors.js'
 import type { CommitNode, VcsRef } from './log.js'
 import { isFullSha } from './paths.js'
 import type { FileEntry } from './status.js'
@@ -59,11 +61,6 @@ export interface JjEntry {
   fileType: string
   /** True when the entry has unresolved conflicts. */
   conflict: boolean
-}
-
-/** Whether a decoded value has the record shape templates produce. */
-function isRecord(value: unknown): value is JjRecord {
-  return value !== null && typeof value === 'object'
 }
 
 /** Root commit id: every Jujutsu repository has the same empty root. */
@@ -201,32 +198,17 @@ function parseJsonList(values: unknown): JjRecord[] {
  */
 export function parseJjRefs(record: JjRecord): JjRef[] {
   const refs: JjRef[] = []
-  for (const bookmark of parseJsonList(record.localBookmarks)) {
-    if (typeof bookmark.name !== 'string' || bookmark.name === '') continue
-    refs.push({
-      name: bookmark.name,
-      kind: 'bookmark',
-      ...(bookmark.conflict === true ? { conflict: true } : {}),
-    })
+  const pushRefs = (values: unknown, kind: JjRef['kind'], includeRemote: boolean, includeConflict: boolean) => {
+    for (const entry of parseJsonList(values)) {
+      if (typeof entry.name !== 'string' || entry.name === '') continue
+      const name = includeRemote && typeof entry.remote === 'string' && entry.remote !== ''
+        ? `${entry.name}@${entry.remote}` : entry.name
+      refs.push({ name, kind, ...(includeConflict && entry.conflict === true ? { conflict: true } : {}) })
+    }
   }
-  for (const bookmark of parseJsonList(record.remoteBookmarks)) {
-    if (typeof bookmark.name !== 'string' || bookmark.name === '') continue
-    const name = typeof bookmark.remote === 'string' && bookmark.remote !== ''
-      ? `${bookmark.name}@${bookmark.remote}`
-      : bookmark.name
-    refs.push({
-      name,
-      kind: 'remote',
-      ...(bookmark.conflict === true ? { conflict: true } : {}),
-    })
-  }
-  for (const tag of parseJsonList(record.tags)) {
-    if (typeof tag.name !== 'string' || tag.name === '') continue
-    const name = typeof tag.remote === 'string' && tag.remote !== ''
-      ? `${tag.name}@${tag.remote}`
-      : tag.name
-    refs.push({ name, kind: 'tag' })
-  }
+  pushRefs(record.localBookmarks, 'bookmark', false, true)
+  pushRefs(record.remoteBookmarks, 'remote', true, true)
+  pushRefs(record.tags, 'tag', true, false)
   return refs
 }
 
@@ -342,7 +324,7 @@ export function jjFilePattern(path: string): string {
  * @returns true when the comparison is binary.
  */
 export function isJjBinaryDiff(text: string): boolean {
-  return text.includes('\u0000') || text.includes('\uFFFD') || /^Binary files .* differ$/mu.test(text)
+  return text.includes('\u0000') || text.includes('\uFFFD') || isBinaryDiff(text)
 }
 
 /**
@@ -351,15 +333,5 @@ export function isJjBinaryDiff(text: string): boolean {
  * @returns the records.
  */
 export function parseJjRecords(text: string): JjRecord[] {
-  const records: JjRecord[] = []
-  for (const line of text.split('\n')) {
-    if (line === '') continue
-    try {
-      const value: unknown = JSON.parse(line)
-      if (isRecord(value)) records.push(value)
-    } catch {
-      // Skip a record this version cannot read.
-    }
-  }
-  return records
+  return parseJsonList(text.split('\n').filter(line => line !== ''))
 }

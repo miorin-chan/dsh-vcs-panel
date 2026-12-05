@@ -146,33 +146,28 @@ interface TurnTailEntryProps {
   t: Translate
 }
 
-/**
- * Register the application-wide panel shortcut on a scope that has the
- * `shortcuts` and `sessions` services.
- *
- * A press collapses the Sidebar back to the conversation while its VCS page is
- * showing, and otherwise opens or reveals the page. The controller acts on the
- * on-screen Session, so a retained background Session is left alone. The
- * command is application-wide for the receiving device: regions cover the page,
- * editors, and terminal, while modals are left to the host's policy. A default
- * rejected by a future DSH release falls back to an unbound command so the user
- * can still assign a key in Settings > Shortcuts.
- *
- * @param ctx - the Client root context.
- * @param scope - injected Client scope.
- * @param t - namespaced translate function.
- * @returns shortcut disposer.
- */
-function registerPanelShortcut(ctx: Context, scope: Context, t: Translate): () => void {
+/** Register one session-scoped shortcut command on the active on-screen Session. */
+function registerSessionShortcut(
+  ctx: Context,
+  scope: Context,
+  options: {
+    id: ShortcutCommandId
+    label: () => string
+    aliases: string[]
+    defaults: ShortcutCommand['defaults']
+    run: (sessionId: string) => void
+    fallbackUnbound?: boolean
+  },
+): () => void {
   const sidebar = ctx.sidebarRight
   // The injected `sessions` service is the browser Session controller; its
   // live list face is not part of this plugin's installed type set.
   const sessions = (scope as unknown as { readonly sessions?: ClientSessionList }).sessions
   const command: ShortcutCommand = {
-    id: COMMAND_ID,
-    label: () => t('shortcut.toggle'),
-    aliases: ['vcs', 'version control', 'toggle vcs', 'changes'],
-    defaults: SHORTCUT_DEFAULTS,
+    id: options.id,
+    label: options.label,
+    aliases: options.aliases,
+    defaults: options.defaults,
     regions: ['page', 'editable', 'terminal'],
     modals: [],
     resolve(context) {
@@ -181,82 +176,67 @@ function registerPanelShortcut(ctx: Context, scope: Context, t: Translate): () =
       // tab behind a dialog.
       if (context?.modal !== null && context?.modal !== undefined) return { status: 'pass' }
       const sessionId = mainSessionId(sessions?.list?.getSnapshot?.())
-      if (sessionId === null) return { status: 'pass' }
-      if (sidebar.mounted?.getSnapshot?.() !== sessionId) return { status: 'pass' }
+      if (sessionId === null || sidebar.mounted?.getSnapshot?.() !== sessionId) return { status: 'pass' }
+      return { status: 'handled', run: () => { options.run(sessionId) } }
+    },
+  }
+  try {
+    return scope.shortcuts.register(command)
+  } catch (error) {
+    if (options.fallbackUnbound) {
+      console.warn('dsh-vcs-panel: shortcut default is unavailable', error)
+      try {
+        return scope.shortcuts.register({ ...command, defaults: {} })
+      } catch (fallbackError) {
+        console.warn('dsh-vcs-panel: shortcut could not be registered', fallbackError)
+        return () => {}
+      }
+    }
+    console.warn(`dsh-vcs-panel: ${options.id} could not be registered`, error)
+    return () => {}
+  }
+}
+
+/** Register the application-wide panel shortcut on a scope with `shortcuts` and `sessions`. */
+function registerPanelShortcut(ctx: Context, scope: Context, t: Translate): () => void {
+  const sidebar = ctx.sidebarRight
+  return registerSessionShortcut(ctx, scope, {
+    id: COMMAND_ID,
+    label: () => t('shortcut.toggle'),
+    aliases: ['vcs', 'version control', 'toggle vcs', 'changes'],
+    defaults: SHORTCUT_DEFAULTS,
+    fallbackUnbound: true,
+    run() {
       // A visible panel collapses the Sidebar; the tab and its body stay mounted
       // so the slide back to the conversation animates the panel, not an empty
       // page. The next press reveals the same tab again.
       if (sidebar.isExpanded()) {
         const active = sidebar.active()
         if (active?.kind === TAB_KIND) {
-          return {
-            status: 'handled',
-            run: () => { sidebar.hide(active.id) },
-          }
+          sidebar.hide(active.id)
+          return
         }
       }
-      return {
-        status: 'handled',
-        run: () => { sidebar.openTab(TAB_KIND) },
-      }
+      sidebar.openTab(TAB_KIND)
     },
-  }
-  try {
-    return scope.shortcuts.register(command)
-  } catch (error) {
-    console.warn('dsh-vcs-panel: shortcut default is unavailable', error)
-    try {
-      return scope.shortcuts.register({ ...command, defaults: {} })
-    } catch (fallbackError) {
-      console.warn('dsh-vcs-panel: shortcut could not be registered', fallbackError)
-      return () => {}
-    }
-  }
+  })
 }
 
-/**
- * Register one panel-layout command (overview or tiled layout) without a
- * default key; the user binds it in Settings > Shortcuts. A press acts on the
- * on-screen Session's panel, opening its tab first when it is not showing.
- * @param ctx - the Client root context.
- * @param scope - injected Client scope.
- * @param t - namespaced translate function.
- * @param id - the command identity.
- * @param labelKey - locale key of its Settings label.
- * @param panelCommand - what the panel does.
- * @returns shortcut disposer.
- */
+/** Register one unbound panel-layout command (overview or tiled layout). */
 function registerLayoutShortcut(
   ctx: Context, scope: Context, t: Translate, id: string, labelKey: string, panelCommand: PanelCommand,
 ): () => void {
   const sidebar = ctx.sidebarRight
-  const sessions = (scope as unknown as { readonly sessions?: ClientSessionList }).sessions
-  const command: ShortcutCommand = {
+  return registerSessionShortcut(ctx, scope, {
     id: id as ShortcutCommandId,
     label: () => t(labelKey),
     aliases: ['vcs', panelCommand],
     defaults: {},
-    regions: ['page', 'editable', 'terminal'],
-    modals: [],
-    resolve(context) {
-      if (context?.modal !== null && context?.modal !== undefined) return { status: 'pass' }
-      const sessionId = mainSessionId(sessions?.list?.getSnapshot?.())
-      if (sessionId === null || sidebar.mounted?.getSnapshot?.() !== sessionId) return { status: 'pass' }
-      return {
-        status: 'handled',
-        run: () => {
-          if (!sidebar.isExpanded() || sidebar.active()?.kind !== TAB_KIND) sidebar.openTab(TAB_KIND)
-          sendPanelCommand(sessionId, panelCommand)
-        },
-      }
+    run(sessionId) {
+      if (!sidebar.isExpanded() || sidebar.active()?.kind !== TAB_KIND) sidebar.openTab(TAB_KIND)
+      sendPanelCommand(sessionId, panelCommand)
     },
-  }
-  try {
-    return scope.shortcuts.register(command)
-  } catch (error) {
-    console.warn(`dsh-vcs-panel: ${id} could not be registered`, error)
-    return () => {}
-  }
+  })
 }
 
 /**

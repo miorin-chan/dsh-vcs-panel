@@ -8,7 +8,7 @@ import type { RepositoryInfo } from '../api.js'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortSha } from '../format.js'
 import { findAncestor } from '../keys.js'
 import { TimelineSkeleton } from '../skeleton.jsx'
-import { Button, Chevron, RefBadge } from '../ui.jsx'
+import { Button, Chevron, RefBadge, RefBadgeList } from '../ui.jsx'
 import { ACTIVITY_GUTTER, activityLayout } from './activity-layout.js'
 import { localActivityDay } from './activity-model.js'
 import type { ActivityModel, ActivityStop } from './activity-model.js'
@@ -224,15 +224,7 @@ export function ActivityTimeline({
             </>
           ) : (
             <>
-              {entry.commit.refs.slice(0, ROW_REFS).map(reference => (
-                <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} />
-              ))}
-              {entry.commit.refs.length <= ROW_REFS ? null : (
-                <span className="vcs-ref vcs-ref-more"
-                  title={t('timeline.moreRefs', { refs: entry.commit.refs.slice(ROW_REFS).map(ref => ref.name).join(separator) })}>
-                  +{entry.commit.refs.length - ROW_REFS}
-                </span>
-              )}
+              <RefBadgeList refs={entry.commit.refs} limit={ROW_REFS} separator={separator} t={t} />
               <code className="vcs-timeline-sha" title={entry.commit.sha}>{shortSha(entry.commit.sha)}</code>
               {severalAuthors ? <span className="vcs-timeline-author">{entry.commit.author}</span> : null}
               <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>

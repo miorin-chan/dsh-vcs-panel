@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { GitRunner } from './git.js'
-import { abortError, VcsError } from './errors.js'
+import { abortError, errorCode, VcsError } from './errors.js'
 import { isFullSha, sameRepoPath } from './paths.js'
 
 const INDEX_LIST_MAX_BYTES = 32 * 1024 * 1024
@@ -76,15 +76,6 @@ interface IndexLocation {
   indexPath: string
   /** Identifies the metadata directories and their inodes. */
   identity: string
-}
-
-/**
- * The `code` of a filesystem failure, or undefined for any other error.
- * @param error - the caught failure.
- * @returns the error code, when it has one.
- */
-function errorCode(error: unknown): string | undefined {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
 }
 
 /**

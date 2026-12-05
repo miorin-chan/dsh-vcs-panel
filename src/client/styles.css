@@ -8,6 +8,23 @@
    code use the host code font, which follows the user's font settings. */
 
 .vcs-root {
+  --vcs-current-fill: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover));
+  --vcs-cursor-fill: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  --vcs-cursor-ring-width: 1px;
+  --vcs-skeleton-delay: 180ms;
+  --vcs-skeleton-fill: color-mix(in srgb, var(--dsw-alias-label-secondary) 16%, transparent);
+  --vcs-state-op: var(--dsw-alias-state-error-primary);
+  --vcs-state-unsaved: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-state-warn-primary));
+  --vcs-state-unique: var(--dsw-alias-state-warn-primary);
+  --vcs-state-diverged: var(--dsw-alias-state-warn-primary);
+  --vcs-state-stash: var(--dsw-alias-state-warn-primary);
+  --vcs-state-behind: var(--dsw-alias-state-business-primary);
+  --vcs-state-merged: var(--dsw-alias-label-tertiary);
+  --vcs-state-foreign: var(--dsw-alias-label-tertiary);
+  --vcs-state-synced: var(--dsw-alias-label-secondary);
+  --vcs-state-shadow: var(--dsw-alias-label-tertiary);
+  --vcs-layout-ease: cubic-bezier(.2, .7, .2, 1);
+  --vcs-layout-duration: 280ms;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -22,6 +39,7 @@
   font-size: 13px;
   line-height: 20px;
   font-kerning: normal;
+  transition: padding-left var(--vcs-layout-duration) var(--vcs-layout-ease);
 }
 
 .vcs-root:focus {
@@ -44,12 +62,6 @@
    the focus color, plus a thin ring while the keyboard is in use. A current
    row whose pane has lost focus keeps the neutral fill, so the tint always
    names the one stop the keys will move. */
-
-.vcs-root {
-  --vcs-current-fill: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover));
-  --vcs-cursor-fill: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
-  --vcs-cursor-ring-width: 1px;
-}
 
 .vcs-root :where(button, select, input, [tabindex]):focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
@@ -111,6 +123,7 @@
 /* Header ------------------------------------------------------------------ */
 
 .vcs-topbar {
+  position: relative;
   display: flex;
   flex: none;
   align-items: center;
@@ -204,16 +217,14 @@
   border-color: var(--dsw-alias-border-l2);
 }
 
-/* Fixed so the menu can hang below the clipped header. */
-.vcs-picker-menu {
+/* Fixed so menus can hang below the clipped header or open over the panel. */
+.vcs-picker-menu,
+.vcs-ref-ops {
   position: fixed;
-  z-index: 1000;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: 260px;
   max-width: calc(100vw - 16px);
-  max-height: min(360px, calc(100vh - 96px));
   padding: 6px;
   overflow-y: auto;
   border: 0.5px solid var(--dsw-alias-border-l2);
@@ -224,7 +235,14 @@
   font-size: 12px;
 }
 
-.vcs-picker-menu:focus {
+.vcs-picker-menu {
+  z-index: 1000;
+  width: 260px;
+  max-height: min(360px, calc(100vh - 96px));
+}
+
+.vcs-picker-menu:focus,
+.vcs-ref-ops:focus {
   outline: none;
 }
 
@@ -469,26 +487,9 @@
 /* Ref actions menu -------------------------------------------------------- */
 
 .vcs-ref-ops {
-  position: fixed;
   z-index: 1001;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
   width: 252px;
-  max-width: calc(100vw - 16px);
   max-height: min(420px, calc(100vh - 16px));
-  padding: 6px;
-  overflow-y: auto;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm, 6px);
-  background: var(--dsw-alias-bg-layer-2);
-  box-shadow: 0 8px 24px var(--dsw-alias-shadow, rgb(0 0 0 / 18%));
-  color: var(--dsw-alias-label-primary);
-  font-size: 12px;
-}
-
-.vcs-ref-ops:focus {
-  outline: none;
 }
 
 .vcs-ref-ops-title {
@@ -2492,11 +2493,6 @@ select.vcs-repository-kind {
    clicked icon turning. Every loading shape waits out the delay before it
    fades in, so a quick answer never flashes. */
 
-.vcs-root {
-  --vcs-skeleton-delay: 180ms;
-  --vcs-skeleton-fill: color-mix(in srgb, var(--dsw-alias-label-secondary) 16%, transparent);
-}
-
 .vcs-skeleton {
   animation: vcs-appear 160ms ease-out var(--vcs-skeleton-delay) both;
 }
@@ -2655,12 +2651,8 @@ select.vcs-repository-kind {
   border-right: 0.5px solid var(--dsw-alias-border-l1);
 }
 
-/* Work on content already shown: a thin sweep along the header's bottom edge. */
-.vcs-topbar {
-  position: relative;
-}
-
-/* It stays mounted and fades with transitions, which start from the current
+/* Work on content already shown: a thin sweep along the header's bottom edge.
+   It stays mounted and fades with transitions, which start from the current
    opacity: work that ends during the fade-in delay never shows, and work that
    ends mid-sweep fades out with the sweep still moving. The fade-out time is
    `PROGRESS_FADE` in `TopBar.jsx`. */
@@ -2703,16 +2695,6 @@ select.vcs-repository-kind {
 .vcs-turning {
   display: inline-flex;
   flex: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .vcs-skeleton-shape { animation: none; }
-  .vcs-progress[data-sweeping='true']::before {
-    width: 100%;
-    opacity: 0.5;
-    animation: none;
-  }
-  .vcs-chevron { transition: none; }
 }
 
 /* Narrow panel and single-column layout ----------------------------------- */
@@ -2981,34 +2963,11 @@ select.vcs-repository-kind {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .vcs-turn-banner,
-  .vcs-turn-popout {
-    transition: none;
-  }
-}
-
 /* Overview column and tiled layout -------------------------------------------
    The overview is navigation pushed in from the left: the panel takes padding
    as wide as the column and the column slides in on the same curve. Below
    OVERVIEW_DRAWER_REST beside it, the column covers the panel as a drawer.
    States carry one color each; the kind of pointer is its glyph's shape. */
-
-.vcs-root {
-  --vcs-state-op: var(--dsw-alias-state-error-primary);
-  --vcs-state-unsaved: color-mix(in srgb, var(--dsw-alias-state-error-primary) 55%, var(--dsw-alias-state-warn-primary));
-  --vcs-state-unique: var(--dsw-alias-state-warn-primary);
-  --vcs-state-diverged: var(--dsw-alias-state-warn-primary);
-  --vcs-state-stash: var(--dsw-alias-state-warn-primary);
-  --vcs-state-behind: var(--dsw-alias-state-business-primary);
-  --vcs-state-merged: var(--dsw-alias-label-tertiary);
-  --vcs-state-foreign: var(--dsw-alias-label-tertiary);
-  --vcs-state-synced: var(--dsw-alias-label-secondary);
-  --vcs-state-shadow: var(--dsw-alias-label-tertiary);
-  --vcs-layout-ease: cubic-bezier(.2, .7, .2, 1);
-  --vcs-layout-duration: 280ms;
-  transition: padding-left var(--vcs-layout-duration) var(--vcs-layout-ease);
-}
 
 .vcs-root[data-overview='open']:not([data-overview-drawer]) {
   padding-left: var(--vcs-overview-width);
@@ -3468,9 +3427,6 @@ select.vcs-repository-kind {
   font: inherit;
   font-size: 12px;
   text-align: left;
-}
-
-.vcs-overview-quiet {
   cursor: pointer;
 }
 
@@ -3963,11 +3919,21 @@ select.vcs-repository-kind {
 @media (prefers-reduced-motion: reduce) {
   .vcs-root,
   .vcs-overview,
-  .vcs-tile-column {
+  .vcs-tile-column,
+  .vcs-chevron,
+  .vcs-turn-banner,
+  .vcs-turn-popout {
     transition: none;
   }
 
+  .vcs-skeleton-shape,
   .vcs-overview .vcs-skeleton {
+    animation: none;
+  }
+
+  .vcs-progress[data-sweeping='true']::before {
+    width: 100%;
+    opacity: 0.5;
     animation: none;
   }
 }

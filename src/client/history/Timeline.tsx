@@ -21,9 +21,9 @@ import { hasSeveralAuthors } from './commits.js'
 import { worktreeSummary } from './timeline-model.js'
 import type { TimelineRow, WorktreeStatus } from './timeline-model.js'
 import { errorMessage, formatCommitTime, formatCount, formatPlural, shortChangeId, shortSha } from '../format.js'
-import { findAncestor, hasClass } from '../keys.js'
+import { anchorMenuPoint, findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { RefBadge, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
+import { LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { Bar, TimelineSkeleton } from '../skeleton.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
@@ -95,10 +95,9 @@ function rowActions(open: (point: ActionPoint, anchor: HTMLButtonElement) => voi
       open(event, event.currentTarget)
     },
     onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+      if (!isContextMenuKey(event)) return
       event.preventDefault()
-      const rect = event.currentTarget.getBoundingClientRect()
-      open({ clientX: rect.left + 12, clientY: rect.bottom ?? (rect.top + rect.height) }, event.currentTarget)
+      open(anchorMenuPoint(event.currentTarget), event.currentTarget)
     },
   }
 }
@@ -134,16 +133,6 @@ export interface TimelineProps {
   onRetry: () => void
   initialScrollTop?: number
   onScrollOffset?: (top: number) => void
-}
-
-/** Added/deleted counts in the diff colors; zero sides are left out. */
-function LineStat({ added, deleted, locale }: { added: number; deleted: number; locale?: string }) {
-  return (
-    <>
-      {added > 0 ? <span className="vcs-add">+{formatCount(added, locale)}</span> : null}
-      {deleted > 0 ? <span className="vcs-del">−{formatCount(deleted, locale)}</span> : null}
-    </>
-  )
 }
 
 /** The working-tree row's second line. */
@@ -257,35 +246,24 @@ export function Timeline({
         <span className="vcs-timeline-title">{subject}</span>
         <span className="vcs-timeline-meta">
           <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
-          {commit.refs.slice(0, ROW_REFS).map(reference => (
-            <RefBadge
-              key={`${reference.kind}:${reference.name}`}
-              reference={reference}
-              onRefContextMenu={onRefActions === undefined
-                ? undefined
-                : (target, event) => {
-                  // The badge hands back the cancellation face of the React
-                  // event; the menu anchor still needs the element it fired on.
-                  const menuEvent = event as RefMenuEvent
-                  onRefActions(
-                    target,
-                    event,
-                    findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
-                      ?? menuEvent.currentTarget,
-                  )
-                }}
-            />
-          ))}
-          {commit.refs.length > ROW_REFS ? (
-            <span
-              className="vcs-ref vcs-ref-more"
-              title={t('timeline.moreRefs', {
-                refs: commit.refs.slice(ROW_REFS).map(reference => reference.name).join(', '),
-              })}
-            >
-              +{commit.refs.length - ROW_REFS}
-            </span>
-          ) : null}
+          <RefBadgeList
+            refs={commit.refs}
+            limit={ROW_REFS}
+            t={t}
+            onRefContextMenu={onRefActions === undefined
+              ? undefined
+              : (target, event) => {
+                // The badge hands back the cancellation face of the React
+                // event; the menu anchor still needs the element it fired on.
+                const menuEvent = event as RefMenuEvent
+                onRefActions(
+                  target,
+                  event,
+                  findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
+                    ?? menuEvent.currentTarget,
+                )
+              }}
+          />
           <code className="vcs-timeline-sha" title={commit.sha}>{shortId}</code>
           {workingSummary !== undefined && workingSummary.changed > 0 ? (
             <>

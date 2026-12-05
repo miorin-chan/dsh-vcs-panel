@@ -4,7 +4,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 
+import type { CommandResult } from './command.js'
 import { VcsError } from './errors.js'
+import { redactDetail } from './git-utils.js'
 import { sameRepoPath, validateRelPath } from './paths.js'
 
 export type WorktreeAction = 'create' | 'remove' | 'forget'
@@ -110,4 +112,37 @@ export async function checkWorktreeFiles(
       }
     }
   }
+}
+
+/** Run one worktree/workspace mutation, checking partial state before rethrowing non-abort failures. */
+export async function runWorktreeMutation(
+  options: {
+    recheck: RecheckTarget
+    absent?: { ctx: Context; path: string }
+    changed: WorktreeChange
+    run: () => Promise<CommandResult>
+    verify: (result: CommandResult | undefined) => Promise<'ok' | 'partial' | 'failed'>
+    partialMessage: string
+    failedMessage: string
+  },
+  signal: AbortSignal,
+): Promise<void> {
+  await options.recheck()
+  if (options.absent !== undefined) await requireAbsentDestination(options.absent.ctx, options.absent.path, signal)
+  options.changed()
+  let result: CommandResult | undefined
+  let failure: unknown
+  try {
+    result = await options.run()
+  } catch (error) {
+    if (signal.aborted) throw error
+    failure = error
+  }
+  const outcome = await options.verify(result)
+  if (outcome === 'ok') return
+  if (outcome === 'partial') {
+    throw new VcsError('worktree-partial', options.partialMessage, redactDetail(result?.stderr ?? ''))
+  }
+  if (failure !== undefined) throw failure
+  throw new VcsError('worktree-failed', options.failedMessage, redactDetail(result?.stderr ?? ''))
 }

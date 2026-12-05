@@ -148,6 +148,27 @@ export function abortError(): DOMException {
   return new DOMException('The request was aborted.', 'AbortError')
 }
 
+/** Whether a parsed JSON value is a non-array object. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Whether a caught failure is an `AbortError`. */
+export function isAbortError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
+}
+
+/** The string `code` field a caught failure carries, when it has one. */
+export function errorCode(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
+  return typeof error.code === 'string' ? error.code : undefined
+}
+
+/** The diagnostic text of a caught failure. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /**
  * A JSON success answer.
  * @param value - the payload.

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiFailure, BranchesAnswer, WorktreeCreateMode, WorktreeCreateRequest } from './api.js'
-import { Dialog } from './Dialog.jsx'
+import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { errorMessage } from './format.js'
-import { Chevron } from './ui.jsx'
 import type { WorktreeDialogRequest } from './useRepoActions.js'
 import { worktreeRefLabel } from './worktrees.js'
 
@@ -29,7 +28,6 @@ const GIT_MODES: ReadonlyArray<{ value: WorktreeCreateMode; label: string }> = [
 ]
 
 const TITLE_ID = 'vcs-worktree-dialog-title'
-const FIELD_PROPS = { spellCheck: false, autoComplete: 'off', autoCapitalize: 'off' }
 
 export function WorktreeDialog({
   request, busy, blocked, error, branches, branchesStatus, branchesError, branchesTruncated, loadBranches,
@@ -84,14 +82,29 @@ export function WorktreeDialog({
   }
 
   return (
-    <Dialog titleId={TITLE_ID} busy={busy} onCancel={onCancel} onSubmit={submit} className="vcs-worktree-dialog">
-      <h2 className="vcs-dialog-title" id={TITLE_ID}>{t(titleKey)}</h2>
+    <Dialog
+      titleId={TITLE_ID}
+      title={t(titleKey)}
+      busy={busy}
+      blocked={blocked}
+      error={error}
+      busyLabel={t('worktree.working')}
+      t={t}
+      cancelAutofocus={!creating}
+      cancelAriaDisabled
+      canSubmit={canSubmit}
+      danger={kind === 'remove'}
+      confirmLabel={t(actionKey)}
+      onCancel={onCancel}
+      onSubmit={submit}
+      className="vcs-worktree-dialog"
+    >
       {creating ? (
         <>
           <label className="vcs-dialog-label" htmlFor="vcs-worktree-path">{t('worktree.path')}</label>
-          <input
-            {...FIELD_PROPS} id="vcs-worktree-path" className="vcs-dialog-input" type="text" data-autofocus=""
-            aria-describedby="vcs-worktree-path-hint" placeholder="../topic" value={path} readOnly={busy}
+          <DialogTextInput
+            id="vcs-worktree-path" autoFocusTarget aria-describedby="vcs-worktree-path-hint"
+            placeholder="../topic" value={path} readOnly={busy}
             onChange={event => { setPath(event.currentTarget.value) }}
           />
           <p className="vcs-dialog-text vcs-worktree-path" id="vcs-worktree-path-hint">
@@ -100,27 +113,21 @@ export function WorktreeDialog({
           {!commitBased ? (
             <>
               <label className="vcs-dialog-label" htmlFor="vcs-worktree-mode">{t('worktree.checkout')}</label>
-              <span className="vcs-dialog-select">
-                <select ref={modeRef} id="vcs-worktree-mode" className="vcs-dialog-input" value={mode} disabled={busy}
-                  onChange={event => { setMode(event.currentTarget.value as WorktreeCreateMode) }}>
-                  {GIT_MODES.map(({ value, label }) => <option key={value} value={value}>{t(label)}</option>)}
-                </select>
-                <span className="vcs-dialog-select-caret" aria-hidden="true"><Chevron open /></span>
-              </span>
+              <DialogSelect selectRef={modeRef} id="vcs-worktree-mode" value={mode} disabled={busy}
+                onChange={event => { setMode(event.currentTarget.value as WorktreeCreateMode) }}>
+                {GIT_MODES.map(({ value, label }) => <option key={value} value={value}>{t(label)}</option>)}
+              </DialogSelect>
             </>
           ) : null}
           {existing ? (
             <>
-              <label className="vcs-dialog-label" htmlFor="vcs-worktree-branch">{t('commit.branchName')}</label>
-              <span className="vcs-dialog-select">
-                <select id="vcs-worktree-branch" className="vcs-dialog-input" value={localAvailable ? localBranch : ''}
-                  disabled={busy || branchesStatus !== 'ready' || branches.length === 0}
-                  onChange={event => { setLocalBranch(event.currentTarget.value); setTypedBranch('') }}>
-                  <option value="" disabled>{t('worktree.chooseBranch')}</option>
-                  {branches.map(branch => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
-                </select>
-                <span className="vcs-dialog-select-caret" aria-hidden="true"><Chevron open /></span>
-              </span>
+              <label className="vcs-dialog-label" htmlFor="vcs-worktree-branch">{t('branch.newName')}</label>
+              <DialogSelect id="vcs-worktree-branch" value={localAvailable ? localBranch : ''}
+                disabled={busy || branchesStatus !== 'ready' || branches.length === 0}
+                onChange={event => { setLocalBranch(event.currentTarget.value); setTypedBranch('') }}>
+                <option value="" disabled>{t('worktree.chooseBranch')}</option>
+                {branches.map(branch => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
+              </DialogSelect>
               {branchesStatus === 'loading' ? <p className="vcs-dialog-busy" role="status">{t('switch.loading')}</p> : null}
               {branchesError !== null ? (
                 <div>
@@ -137,9 +144,8 @@ export function WorktreeDialog({
                 <>
                   <p className="vcs-dialog-text">{t('worktree.branchesTruncated')}</p>
                   <label className="vcs-dialog-label" htmlFor="vcs-worktree-branch-exact">{t('worktree.exactBranch')}</label>
-                  <input
-                    {...FIELD_PROPS} id="vcs-worktree-branch-exact" className="vcs-dialog-input" type="text"
-                    value={typedBranch} readOnly={busy}
+                  <DialogTextInput
+                    id="vcs-worktree-branch-exact" value={typedBranch} readOnly={busy}
                     onChange={event => { setTypedBranch(event.currentTarget.value); setLocalBranch('') }}
                   />
                 </>
@@ -150,10 +156,10 @@ export function WorktreeDialog({
               {commitBased || mode === 'new' ? (
                 <>
                   <label className="vcs-dialog-label" htmlFor="vcs-worktree-name">
-                    {t(commitBased ? 'worktree.workspaceName' : 'commit.branchName')}
+                    {t(commitBased ? 'worktree.workspaceName' : 'branch.newName')}
                   </label>
-                  <input
-                    {...FIELD_PROPS} id="vcs-worktree-name" className="vcs-dialog-input" type="text" value={name} readOnly={busy}
+                  <DialogTextInput
+                    id="vcs-worktree-name" value={name} readOnly={busy}
                     placeholder={t('worktree.folderNameDefault')}
                     onChange={event => { setName(event.currentTarget.value) }}
                   />
@@ -162,8 +168,8 @@ export function WorktreeDialog({
               <label className="vcs-dialog-label" htmlFor="vcs-worktree-revision">
                 {t(commitBased ? 'worktree.parent' : 'worktree.base')}
               </label>
-              <input
-                {...FIELD_PROPS} id="vcs-worktree-revision" className="vcs-dialog-input" type="text" value={revision} readOnly={busy}
+              <DialogTextInput
+                id="vcs-worktree-revision" value={revision} readOnly={busy}
                 placeholder={commitBased ? t('worktree.defaultParent') : 'HEAD'}
                 onChange={event => { setRevision(event.currentTarget.value) }}
               />
@@ -179,19 +185,6 @@ export function WorktreeDialog({
           <p className={kind === 'remove' ? 'vcs-dialog-warning' : 'vcs-dialog-text'}>{t(warningKey)}</p>
         </>
       )}
-      {error !== null ? <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p> : null}
-      {busy ? <p className="vcs-dialog-busy" role="status">{t('worktree.working')}</p> : null}
-      {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
-      <div className="vcs-dialog-actions">
-        <button type="button" className="vcs-button" data-autofocus={creating ? undefined : ''}
-          aria-disabled={busy || undefined} onClick={() => { if (!busy) onCancel() }}>
-          {t('branch.cancel')}
-        </button>
-        <button type="submit" className={`vcs-button${kind === 'remove' ? ' vcs-button-danger' : ''}`}
-          aria-disabled={!canSubmit || undefined} aria-busy={busy || undefined}>
-          {t(actionKey)}
-        </button>
-      </div>
     </Dialog>
   )
 }

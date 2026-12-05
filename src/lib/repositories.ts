@@ -14,8 +14,8 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs'
 
-import { VcsError } from './errors.js'
-import { repositoryName, sameRepoPath, validateRelPath } from './paths.js'
+import { isAbortError, VcsError } from './errors.js'
+import { isPathWithin, repositoryName, sameRepoPath, validateRelPath } from './paths.js'
 import type { BackendPreference, DiscoveryConfig, DiscoveryRules } from './repository-config.js'
 import { loadDiscoveryConfig, readDiscoveryRules, writeDiscoveryConfig } from './repository-config.js'
 import { VCS_MARKERS } from './vcs/index.js'
@@ -184,11 +184,6 @@ export async function markersAt(ctx: Context, directory: string, signal: AbortSi
     }
   }
   return available
-}
-
-/** Whether a caught failure is a cancelled read. */
-function isAbortError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
 }
 
 /**
@@ -393,9 +388,8 @@ export async function resolveSessionRepository(
   const enclosing = await enclosingRepository(ctx, canonicalCwd, signal, prefer)
   if (enclosing !== undefined && sameRepoPath(enclosing.path, query)) return enclosing
 
-  const local = relative(canonicalCwd, query)
-  if (local === '' || isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) return undefined
-  const target = await resolveDirectory(fs, cwdTarget, local, signal)
+  if (!isPathWithin(canonicalCwd, query)) return undefined
+  const target = await resolveDirectory(fs, cwdTarget, relative(canonicalCwd, query), signal)
   if (target === undefined) return undefined
   const path = fs.processPath(target)
   if (!sameRepoPath(path, query)) return undefined
@@ -430,33 +424,28 @@ async function describeConfig(
   { rules, revision, error }: DiscoveryConfig,
   signal: AbortSignal,
 ): Promise<RepositoryConfigDescription> {
+  const markersFor = async (path: string) => {
+    const target = await resolveDirectory(ctx.fs, cwdTarget, path, signal)
+    return target === undefined ? undefined : markersAt(ctx, ctx.fs.processPath(target), signal)
+  }
   const describe = async (paths: readonly string[], checkMarker: boolean) => {
     const entries: ConfigPathEntry[] = []
     for (const path of paths) {
-      const target = await resolveDirectory(ctx.fs, cwdTarget, path, signal)
-      if (!checkMarker) {
-        entries.push({ path, available: target !== undefined })
-        continue
-      }
-      const found = target === undefined ? [] : await markersAt(ctx, ctx.fs.processPath(target), signal)
-      entries.push({ path, available: target !== undefined && found.length > 0 })
+      const available = checkMarker
+        ? ((await markersFor(path))?.length ?? 0) > 0
+        : await resolveDirectory(ctx.fs, cwdTarget, path, signal) !== undefined
+      entries.push({ path, available })
     }
     return entries
   }
-  const describeBackends = async () => {
-    const entries: ConfigBackendEntry[] = []
-    for (const entry of rules.backends) {
-      const target = await resolveDirectory(ctx.fs, cwdTarget, entry.path, signal)
-      const available = target !== undefined
-        && (await markersAt(ctx, ctx.fs.processPath(target), signal)).includes(entry.vcs)
-      entries.push({ path: entry.path, vcs: entry.vcs, available })
-    }
-    return entries
+  const backends: ConfigBackendEntry[] = []
+  for (const entry of rules.backends) {
+    backends.push({ path: entry.path, vcs: entry.vcs, available: (await markersFor(entry.path))?.includes(entry.vcs) === true })
   }
   return {
     scanDirectories: await describe(rules.scanDirectories, false),
     repositories: await describe(rules.repositories, true),
-    backends: await describeBackends(),
+    backends,
     revision,
     ...error && { error },
   }
@@ -530,15 +519,9 @@ export async function saveRepositoryConfig(
     if (draft[key].some(entry => !entry.available && !current.rules[key].includes(entry.path))) throw unavailablePath()
   }
   const previous = new Map(current.rules.backends.map(entry => [entry.path, entry.vcs]))
-  for (const entry of rules.backends) {
-    // An existing choice stays configured when its repository or marker is
-    // temporarily unavailable; the panel falls back to marker precedence.
-    if (previous.get(entry.path) === entry.vcs) continue
-    const directory = await resolveDirectory(fs, target, entry.path, signal)
-    if (directory === undefined) throw unavailablePath()
-    const available = await markersAt(ctx, fs.processPath(directory), signal)
-    if (!available.includes(entry.vcs)) throw unavailablePath()
-  }
+  // An existing choice stays configured when its repository or marker is
+  // temporarily unavailable; the panel falls back to marker precedence.
+  if (draft.backends.some(entry => !entry.available && previous.get(entry.path) !== entry.vcs)) throw unavailablePath()
   await writeDiscoveryConfig(fs, target, current, rules, sessionId, signal)
   return describeConfig(ctx, target, await loadDiscoveryConfig(fs, target, signal), signal)
 }

@@ -52,8 +52,8 @@ export interface WorkspaceChangesService {
 /** Most turn heads retained in memory for one long-running Session. */
 export const MAX_TURNS_PER_SESSION = 2_000
 
-/** First-party file tools that can mutate a subagent Session's working tree. */
-const MUTATION_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
+/** First-party file tools that can mutate a Session's working tree. */
+export const MUTATION_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
 
 /** Turn records this tracker reads; other Session events keep their typed shape. */
 const TRACKED_EVENT_TYPES = new Set<string>(['workspace/changes', 'tool/call', 'tool/result'])
@@ -133,18 +133,10 @@ function isWorkspaceChangesService(value: unknown): value is WorkspaceChangesSer
   return typeof value === 'object' && value !== null && 'summary' in value && typeof value.summary === 'function'
 }
 
-/** The recorder as a plain context property, for a context without `get`. */
-function workspaceChangesProperty(ctx: Context): unknown {
-  return 'workspaceChanges' in ctx ? ctx['workspaceChanges'] : undefined
-}
-
-/**
- * Resolve the optional Host per-turn change recorder.
- * @param ctx - Host context.
- * @returns the service, or null when this Host does not provide it.
- */
 export function workspaceChangesService(ctx: Context): WorkspaceChangesService | null {
-  const service: unknown = typeof ctx.get === 'function' ? ctx.get('workspaceChanges') : workspaceChangesProperty(ctx)
+  const service: unknown = typeof ctx.get === 'function'
+    ? ctx.get('workspaceChanges')
+    : ('workspaceChanges' in ctx ? ctx['workspaceChanges'] : undefined)
   return isWorkspaceChangesService(service) ? service : null
 }
 
@@ -155,7 +147,7 @@ function isSubagentSession(session: Session | undefined): boolean {
 }
 
 /** Whether a positive safe integer turn number was supplied. */
-function isTurnNumber(value: unknown): value is number {
+export function isTurnNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
 

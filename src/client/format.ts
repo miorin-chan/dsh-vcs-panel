@@ -7,7 +7,11 @@
  */
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { BranchOpAnswer, CommitMenuAction, CommitOpAnswer } from './api.js'
+import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
+
+export type { BranchOpAction, BranchOpAnswer as BranchOpResult, CommitMenuAction as CommitOpAction, CommitOpAnswer as CommitOpResult }
 
 /** One stable status letter the panel renders. */
 const STATUS_KEYS: Readonly<Record<string, string>> = {
@@ -390,7 +394,7 @@ export function switchMessage(t: Translate, result: { branch?: unknown } | null 
  * @param result - the Host answer.
  * @returns browser-facing copy.
  */
-export function branchOpMessage(t: Translate, action: BranchOpAction, branch: string, result: BranchOpResult | null | undefined): string {
+export function branchOpMessage(t: Translate, action: BranchOpAction, branch: string, result: BranchOpAnswer | null | undefined): string {
   const current = typeof result?.current === 'string' && result.current !== '' ? result.current : branch
   if (action === 'rename') {
     const from = typeof result?.from === 'string' && result.from !== '' ? result.from : branch
@@ -446,43 +450,6 @@ export function tagOpMessage(t: Translate, action: 'delete' | 'push', tag: strin
     : t('tag.pushed', { tag, remote })
 }
 
-/** One action the branch and remote-branch menus run. */
-export type BranchOpAction =
-  | 'rename'
-  | 'delete'
-  | 'merge'
-  | 'rebase'
-  | 'push'
-  | 'checkout-remote'
-  | 'delete-remote'
-  | 'merge-remote'
-  | 'pull-remote'
-
-/** The Host answer to one branch or remote-branch action. */
-export interface BranchOpResult {
-  readonly current?: string
-  readonly branch?: string
-  readonly from?: string
-  readonly local?: string
-  readonly upstream?: string
-  readonly pushed?: boolean
-  readonly result?: string
-  readonly switched?: boolean
-}
-
-export type CommitOpAction = 'tag' | 'branch' | 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase' | 'reset'
-
-/** The Host answer to one commit action. */
-export interface CommitOpResult {
-  readonly sha?: string
-  readonly tag?: string
-  readonly branch?: string
-  readonly checkedOut?: boolean
-  readonly current?: string
-  readonly mode?: string
-  readonly result?: string
-}
-
 /** Explicit reset mode label keys for commitOpMessage. */
 const RESET_LABEL_KEYS: Readonly<Record<string, string>> = {
   soft: 'commit.resetSoft',
@@ -498,7 +465,7 @@ const RESET_LABEL_KEYS: Readonly<Record<string, string>> = {
  * @param result - the Host answer.
  * @returns browser-facing copy.
  */
-export function commitOpMessage(t: Translate, action: CommitOpAction, target: { sha: string; name?: string }, result: CommitOpResult | null | undefined): string {
+export function commitOpMessage(t: Translate, action: CommitMenuAction, target: { sha: string; name?: string }, result: CommitOpAnswer | null | undefined): string {
   const sha = shortSha(typeof result?.sha === 'string' && result.sha !== '' ? result.sha : target.sha)
   if (action === 'tag') {
     const tag = typeof result?.tag === 'string' && result.tag !== '' ? result.tag : target.name

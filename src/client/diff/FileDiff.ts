@@ -264,22 +264,8 @@ export interface SplitColumnsProps {
 }
 
 /** The text comparison's props. */
-export interface TextDiffProps {
+export type TextDiffProps = Omit<FileDiffProps, 'state' | 'retry'> & {
   diff: VcsTextDiff
-  split: boolean
-  wrap: boolean
-  onStageLines?: StageLines | undefined
-  /** The comparison's `DiffTarget.scope`. */
-  stageScope?: StageScope | undefined
-  stageDisabled?: boolean
-  stageSources?: Partial<Record<DiffSide, StageSource>> | undefined
-  showStageState?: boolean
-  onRegisterHunks?: RegisterHunks | undefined
-  onRegisterSelectionClear?: RegisterSelectionClear | undefined
-  onInteractionChange?: InteractionChange | undefined
-  selectionScope?: SelectionScope
-  t: Translate
-  locale?: string
 }
 
 /** The file comparison view's props. */
@@ -846,47 +832,42 @@ function TextDiff({
     if (spec === null || spec === undefined) return null
     const number = formatCount(position + 1, locale)
     const buttons: ReactElement[] = []
-    if (spec.hasStage) {
-      const label = t(spec.mixed ? 'stage.stageRemainingHunk' : 'stage.stageHunk', { number })
-      const text = t(spec.mixed ? 'stage.stageRemainingHunkButton' : 'stage.stageHunkButton')
+    const pushHunkButton = (
+      direction: 'stage' | 'unstage',
+      label: string,
+      text: string,
+      enabled: boolean,
+      run?: () => Promise<boolean>,
+    ) => {
       buttons.push(h('button', {
-        key: 'stage',
+        key: direction,
         type: 'button',
         className: 'vcs-diff-hunk-btn',
         tabIndex: -1,
         'data-stage-hunk': position,
-        'data-stage-direction': 'stage',
+        'data-stage-direction': direction,
         'aria-label': label,
-        'aria-disabled': !spec.stageable ? 'true' : undefined,
+        'aria-disabled': !enabled ? 'true' : undefined,
         title: label,
         onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
         onKeyDown: (event: ReactKeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() },
         onClick: (event: ReactMouseEvent) => {
           event.stopPropagation()
-          if (spec.stageable) void spec.stage?.()
+          if (enabled) void run?.()
         },
       }, text))
     }
+    if (spec.hasStage) {
+      pushHunkButton(
+        'stage',
+        t(spec.mixed ? 'stage.stageRemainingHunk' : 'stage.stageHunk', { number }),
+        t(spec.mixed ? 'stage.stageRemainingHunkButton' : 'stage.stageHunkButton'),
+        spec.stageable,
+        spec.stage,
+      )
+    }
     if (spec.hasUnstage) {
-      const label = t('stage.unstageHunk', { number })
-      const text = t('stage.unstageHunkButton')
-      buttons.push(h('button', {
-        key: 'unstage',
-        type: 'button',
-        className: 'vcs-diff-hunk-btn',
-        tabIndex: -1,
-        'data-stage-hunk': position,
-        'data-stage-direction': 'unstage',
-        'aria-label': label,
-        'aria-disabled': !spec.unstageable ? 'true' : undefined,
-        title: label,
-        onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
-        onKeyDown: (event: ReactKeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() },
-        onClick: (event: ReactMouseEvent) => {
-          event.stopPropagation()
-          if (spec.unstageable) void spec.unstage?.()
-        },
-      }, text))
+      pushHunkButton('unstage', t('stage.unstageHunk', { number }), t('stage.unstageHunkButton'), spec.unstageable, spec.unstage)
     }
     if (buttons.length === 0) return null
     return {
@@ -1184,46 +1165,29 @@ function TextDiff({
       else toStage.push(target)
     }
     const buttons: ReactElement[] = []
-    if (toStage.length > 0) {
-      const source = sourceFor(toStage[0].origin.side)
+    const pushSelectionButton = (direction: 'stage' | 'unstage', targets: StageTarget[], key: string) => {
+      if (targets.length === 0) return
+      const source = sourceFor(targets[0].origin.side)
       const disabled = !canApply(source)
       buttons.push(h('button', {
-        key: 'stage',
+        key: direction,
         type: 'button',
         className: 'vcs-diff-selection-btn',
-        'data-stage-selection': 'stage',
+        'data-stage-selection': direction,
         'aria-disabled': disabled || undefined,
         onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
         onClick: (event: ReactMouseEvent) => {
           event.stopPropagation()
           if (disabled) return
-          const payload = toStage.map(({ origin }): LineRef => ({ hunk: origin.hunk, line: origin.line }))
-          const hunkPosition = toStage[0].hunkPosition
+          const payload = targets.map(({ origin }): LineRef => ({ hunk: origin.hunk, line: origin.line }))
+          const hunkPosition = targets[0].hunkPosition
           clearSelection()
           void applyChanges(source, payload, { hunk: hunkPosition, restoreTo: 'line' })
         },
-      }, t('stage.stageSelected', { count: formatCount(toStage.length, locale) })))
+      }, t(key, { count: formatCount(targets.length, locale) })))
     }
-    if (toUnstage.length > 0) {
-      const source = sourceFor(toUnstage[0].origin.side)
-      const disabled = !canApply(source)
-      buttons.push(h('button', {
-        key: 'unstage',
-        type: 'button',
-        className: 'vcs-diff-selection-btn',
-        'data-stage-selection': 'unstage',
-        'aria-disabled': disabled || undefined,
-        onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
-        onClick: (event: ReactMouseEvent) => {
-          event.stopPropagation()
-          if (disabled) return
-          const payload = toUnstage.map(({ origin }): LineRef => ({ hunk: origin.hunk, line: origin.line }))
-          const hunkPosition = toUnstage[0].hunkPosition
-          clearSelection()
-          void applyChanges(source, payload, { hunk: hunkPosition, restoreTo: 'line' })
-        },
-      }, t('stage.unstageSelected', { count: formatCount(toUnstage.length, locale) })))
-    }
+    pushSelectionButton('stage', toStage, 'stage.stageSelected')
+    pushSelectionButton('unstage', toUnstage, 'stage.unstageSelected')
     if (buttons.length === 0) return null
     return h('div', {
       className: 'vcs-diff-selection-bar',
@@ -1253,6 +1217,24 @@ function TextDiff({
       key: 'columns', hunks, highlights, renderNumber, lineState, isSelected, stageHunk, onHorizontalScroll, t,
     }))
   } else {
+    const renderWrappedSplitCell = (
+      position: number,
+      side: 'left' | 'right',
+      cell: SplitCell | undefined,
+      seq: number,
+      highlighted: HunkHighlights | undefined,
+    ) => h('span', {
+      className: cellClass(cell),
+      'data-diff-row-seq': seq,
+      'data-diff-side': side,
+      'data-stage-state': lineState(position, cell?.kind, cell?.no),
+      'data-line-selected': isSelected(position, cell?.kind, cell?.no) ? '' : undefined,
+    },
+    renderNumber(position, cell?.kind, cell?.no, seq, side),
+    h(DiffText, {
+      text: cell?.text ?? '',
+      spans: cell === undefined ? undefined : highlighted?.[side === 'left' ? 'old' : 'new']?.get(cell.no),
+    }))
     let rowSeq = 0
     hunks.forEach((hunk, position) => {
       const highlighted = highlights[position]
@@ -1260,39 +1242,13 @@ function TextDiff({
       const rows = split
         ? splitRows(hunk).map((row, at) => {
           const seq = rowSeq++
-          const leftState = lineState(position, row.left?.kind, row.left?.no)
-          const rightState = lineState(position, row.right?.kind, row.right?.no)
-          const leftSelected = isSelected(position, row.left?.kind, row.left?.no)
-          const rightSelected = isSelected(position, row.right?.kind, row.right?.no)
           return h('div', {
             key: at,
             className: 'vcs-diff-split-line',
             'data-diff-line': splitRowKind(row),
           },
-          h('span', {
-            className: cellClass(row.left),
-            'data-diff-row-seq': seq,
-            'data-diff-side': 'left',
-            'data-stage-state': leftState,
-            'data-line-selected': leftSelected ? '' : undefined,
-          },
-          renderNumber(position, row.left?.kind, row.left?.no, seq, 'left'),
-          h(DiffText, {
-            text: row.left?.text ?? '',
-            spans: row.left === undefined ? undefined : highlighted?.old?.get(row.left.no),
-          })),
-          h('span', {
-            className: cellClass(row.right),
-            'data-diff-row-seq': seq,
-            'data-diff-side': 'right',
-            'data-stage-state': rightState,
-            'data-line-selected': rightSelected ? '' : undefined,
-          },
-          renderNumber(position, row.right?.kind, row.right?.no, seq, 'right'),
-          h(DiffText, {
-            text: row.right?.text ?? '',
-            spans: row.right === undefined ? undefined : highlighted?.new?.get(row.right.no),
-          })))
+          renderWrappedSplitCell(position, 'left', row.left, seq, highlighted),
+          renderWrappedSplitCell(position, 'right', row.right, seq, highlighted))
         })
         : hunkRows(hunk).map((row, at) => {
           const seq = rowSeq++

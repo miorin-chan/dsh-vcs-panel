@@ -7,6 +7,7 @@ const AUTO_LIMIT = 2
 export interface FetchAnswer {
   outcome: 'fetched' | 'skipped'
   remote?: string
+  remotes?: string[]
   nextEligibleAt?: number
 }
 

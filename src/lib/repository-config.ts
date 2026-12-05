@@ -5,7 +5,7 @@ import type { FileSystem, FsInfo, FsTarget, FsVersion, FsWriteIntent } from '@de
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
 import { REPOSITORY_CONFIG_PATH_MAX } from './repository-config-limits.js'
-import { VcsError } from './errors.js'
+import { errorCode, isAbortError, isRecord, VcsError } from './errors.js'
 import { sameRepoPath, validateRelPath, validateRepoPath } from './paths.js'
 
 const MAX_BYTES = 64 * 1024
@@ -38,40 +38,9 @@ const EMPTY_RULES: DiscoveryRules = Object.freeze({
 })
 const CONFIG_INVALID = 'repository-config-invalid'
 
-/** Whether a parsed JSON value is an object this module can read fields from. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
 /** Whether every listed value is a session-relative path. */
 function isRelativePaths(items: readonly unknown[]): items is readonly string[] {
   return items.every(item => validateRelPath(item) !== undefined)
-}
-
-/** The identity fields a caught failure is tested by; DSH services throw typed errors. */
-interface FailureIdentity {
-  name?: string
-  code?: string
-}
-
-/** Read a thrown value's `name` and `code` without assuming it is an `Error`. */
-function failureIdentity(error: unknown): FailureIdentity {
-  if (typeof error !== 'object' || error === null) return {}
-  return {
-    ...('name' in error && typeof error.name === 'string' ? { name: error.name } : {}),
-    ...('code' in error && typeof error.code === 'string' ? { code: error.code } : {}),
-  }
-}
-
-/**
- * The route carries the session id as request text; the Host sandbox policy
- * brands it as a `SessionId`. A request that named no session writes without a
- * session override.
- * @param sessionId - the request's session id.
- * @returns the branded session id, or undefined.
- */
-function policySessionId(sessionId: string | null): SessionId | undefined {
-  return sessionId === null ? undefined : sessionId as SessionId
 }
 
 /**
@@ -169,12 +138,12 @@ export async function loadDiscoveryConfig(
     const rules = readDiscoveryRules(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
     return { rules, revision, version: info.version }
   } catch (error) {
-    const failure = failureIdentity(error)
-    if (signal?.aborted || failure.name === 'AbortError') throw error
+    if (signal?.aborted || isAbortError(error)) throw error
+    const code = errorCode(error)
     return {
       rules: EMPTY_RULES,
       revision: 'invalid',
-      error: failure.code === 'repository-path-unavailable' ? failure.code : CONFIG_INVALID,
+      error: code === 'repository-path-unavailable' ? code : CONFIG_INVALID,
     }
   }
 }
@@ -202,12 +171,11 @@ export async function writeDiscoveryConfig(
     : { kind: 'replaceIfVersion', version: current.version }
   try {
     await fs.writeText(target, text, expected, signal, {
-      mode: 'workspace-write', workspaceRoot: fs.processPath(cwd), sessionId: policySessionId(sessionId),
+      mode: 'workspace-write', workspaceRoot: fs.processPath(cwd), sessionId: sessionId === null ? undefined : sessionId as SessionId,
     })
   } catch (error) {
-    const failure = failureIdentity(error)
-    if (signal?.aborted || failure.name === 'AbortError') throw error
-    const code = failure.code
+    if (signal?.aborted || isAbortError(error)) throw error
+    const code = errorCode(error)
     if (code !== undefined && ['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_ALREADY_EXISTS'].includes(code)) {
       throw new VcsError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
     }

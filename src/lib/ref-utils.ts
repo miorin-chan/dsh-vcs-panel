@@ -8,16 +8,24 @@
  */
 
 import type { CommandResult } from './command.js'
-import { badRequest, outputTooLarge, VcsError } from './errors.js'
+import { badRequest, notFound, outputTooLarge, VcsError } from './errors.js'
 import type { VcsErrorCode } from './errors.js'
 import type { GitRunner } from './git.js'
 import { redactDetail } from './git-utils.js'
+import { isFullSha, validateSha } from './paths.js'
 
 /** Reset modes a commit reset may choose. */
 export const RESET_MODES = new Set(['soft', 'mixed', 'hard'])
 
-/** Undo one in-progress operation. */
-export type AbortOperation = (git: GitRunner, root: string, signal?: AbortSignal) => Promise<void>
+const ABORT_COMMAND = {
+  MERGE_HEAD: 'merge',
+  REBASE_HEAD: 'rebase',
+  CHERRY_PICK_HEAD: 'cherry-pick',
+  REVERT_HEAD: 'revert',
+} as const
+
+/** Sentinel ref marking an abortable Git worktree operation. */
+export type StateHead = keyof typeof ABORT_COMMAND
 
 /** Classify one failed operation; it throws its own error. */
 export type FailureHandler = (result: CommandResult, started: boolean) => void
@@ -25,43 +33,28 @@ export type FailureHandler = (result: CommandResult, started: boolean) => void
 /** One abortable Git worktree operation. */
 export interface AbortableOpSpec {
   /** Sentinel ref that marks the operation as in progress. */
-  stateHead: string
-  /** Stable code when the operation is already in progress. */
-  inProgressCode?: VcsErrorCode
-  /** Browser-safe message when the operation is already in progress. */
-  inProgressMessage?: string
-  /** Refuse to start when the sentinel ref already exists; true by default. */
-  preflight?: boolean
+  stateHead: StateHead
   /** git arguments for the operation. */
   args: string[]
-  /** Undo this invocation's in-progress state. */
-  abort: AbortOperation
   /** Classify a nonzero exit; it throws. */
   onFailure: FailureHandler
 }
 
-/** One branch or commit id to merge. */
-export interface MergeTarget {
-  /** Ref or revision expression to merge. */
-  targetRef: string
-  /** Already-resolved commit id, when the caller has one. */
+/** Shared options for merge and rebase targets. */
+interface RevisionTargetBase {
   targetSha?: string | null
-  /** The checked-out branch itself, which is a no-op. */
   allowSelfBranch?: string | null
-  /** Message when HEAD is detached. */
   noBranchMessage?: string
 }
 
+/** One branch or commit id to merge. */
+export interface MergeTarget extends RevisionTargetBase {
+  targetRef: string
+}
+
 /** One branch or commit id to rebase onto. */
-export interface RebaseTarget {
-  /** git's positional rebase argument. */
+export interface RebaseTarget extends RevisionTargetBase {
   targetArg: string
-  /** Already-resolved commit id, when the caller has one. */
-  targetSha?: string | null
-  /** The checked-out branch itself, which is a no-op. */
-  allowSelfBranch?: string | null
-  /** Message when HEAD is detached. */
-  noBranchMessage?: string
 }
 
 /**
@@ -91,9 +84,24 @@ export async function commitAt(
   signal?: AbortSignal,
 ): Promise<string | null> {
   const result = await git.run(['rev-parse', '-q', '--verify', `${revision}^{commit}`], { cwd: root, signal })
-  if (result.exitCode !== 0) return null
+  if (result.exitCode !== 0 || result.lossy) return null
   const id = result.stdout.trim()
-  return id === '' ? null : id
+  return isFullSha(id) ? id : null
+}
+
+/** Validate a hexadecimal commit id and resolve it to a full commit object id. */
+export async function requireCommit(
+  git: GitRunner,
+  root: string,
+  rawSha: unknown,
+  signal: AbortSignal,
+  field = 'sha',
+): Promise<string> {
+  const sha = validateSha(rawSha)
+  if (sha === undefined) throw badRequest(`${field} must be a hexadecimal commit id.`)
+  const full = await commitAt(git, root, sha, signal)
+  if (full === null) throw notFound('That commit is not available.')
+  return full
 }
 
 /**
@@ -141,6 +149,25 @@ export async function validateRefFormat(
   }
 }
 
+/** Validate a local branch name under `refs/heads/`. */
+export function validateBranchName(
+  git: GitRunner,
+  root: string,
+  branch: string,
+  signal?: AbortSignal,
+  message = 'That name is not a valid branch name.',
+): Promise<void> {
+  return validateRefFormat(git, root, `refs/heads/${branch}`, 'branch-invalid', message, signal)
+}
+
+/** Validate a new local branch name and ensure it is not already taken. */
+export async function requireAbsentBranch(git: GitRunner, root: string, branch: string, signal?: AbortSignal): Promise<void> {
+  await validateBranchName(git, root, branch, signal)
+  if (await refExists(git, root, `refs/heads/${branch}`, signal)) {
+    throw new VcsError('branch-exists', 'A branch with that name already exists.')
+  }
+}
+
 /**
  * Confirm one local branch exists in `refs/heads/` and whether it is checked out.
  * @param git - command runner.
@@ -165,91 +192,38 @@ export async function requireLocalBranch(
   return { name: branch, current: current === branch }
 }
 
-/**
- * Undo an operation this panel started, and only that one.
- * @param git - command runner.
- * @param root - repository root.
- * @param stateHead - sentinel ref (`MERGE_HEAD`, `REBASE_HEAD`, etc.).
- * @param abortArgs - git abort command argv.
- * @param signal - cancellation.
- * @returns nothing; cleanup failures are swallowed.
- */
-async function abortIfStarted(
-  git: GitRunner,
-  root: string,
-  stateHead: string,
-  abortArgs: string[],
-  signal?: AbortSignal,
-): Promise<void> {
+/** Undo an operation this panel started, and only that one. */
+async function abortIfStarted(git: GitRunner, root: string, stateHead: StateHead, signal?: AbortSignal): Promise<void> {
   try {
     if (await commitAt(git, root, stateHead, signal) !== null) {
-      await git.run(abortArgs, { cwd: root, signal })
+      await git.run([ABORT_COMMAND[stateHead], '--abort'], { cwd: root, signal })
     }
   } catch {
     // The original failure is the answer; a failed cleanup cannot improve it.
   }
 }
 
-/** Undo a merge this panel started, and only that one. */
-export function abortMergeIfStarted(git: GitRunner, root: string, signal?: AbortSignal): Promise<void> {
-  return abortIfStarted(git, root, 'MERGE_HEAD', ['merge', '--abort'], signal)
-}
-
-/** Undo a rebase this panel started, and only that one. */
-export function abortRebaseIfStarted(git: GitRunner, root: string, signal?: AbortSignal): Promise<void> {
-  return abortIfStarted(git, root, 'REBASE_HEAD', ['rebase', '--abort'], signal)
-}
-
-/** Undo a cherry-pick this panel started, and only that one. */
-export function abortCherryPickIfStarted(git: GitRunner, root: string, signal?: AbortSignal): Promise<void> {
-  return abortIfStarted(git, root, 'CHERRY_PICK_HEAD', ['cherry-pick', '--abort'], signal)
-}
-
-/** Undo a revert this panel started, and only that one. */
-export function abortRevertIfStarted(git: GitRunner, root: string, signal?: AbortSignal): Promise<void> {
-  return abortIfStarted(git, root, 'REVERT_HEAD', ['revert', '--abort'], signal)
-}
-
 /**
  * Run one abortable Git worktree operation (merge, rebase, cherry-pick, revert, drop).
- * Refuses to disturb an existing in-progress state head and aborts only the state
- * created by this invocation before delegating error classification to `onFailure`.
- *
- * @param git - command runner.
- * @param root - repository root.
- * @param spec - operation spec.
- * @param signal - cancellation.
- * @returns the successful command result.
+ * Aborts only the state created by this invocation before delegating error
+ * classification to `onFailure`.
  */
 export async function runAbortableOp(
   git: GitRunner,
   root: string,
-  {
-    stateHead,
-    inProgressCode,
-    inProgressMessage,
-    preflight = true,
-    args,
-    abort,
-    onFailure,
-  }: AbortableOpSpec,
+  { stateHead, args, onFailure }: AbortableOpSpec,
   signal?: AbortSignal,
 ): Promise<CommandResult> {
-  if (preflight && await commitAt(git, root, stateHead, signal) !== null) {
-    // The preflight call sites always name the code and message; the fallbacks
-    // reproduce what the error constructor already did for a missing one.
-    throw new VcsError(inProgressCode ?? 'internal', inProgressMessage ?? '')
-  }
   let result
   try {
     result = await git.run(args, { cwd: root, signal })
   } catch (error) {
-    await abort(git, root, signal)
+    await abortIfStarted(git, root, stateHead, signal)
     throw error
   }
   if (result.exitCode !== 0) {
     const started = await commitAt(git, root, stateHead, signal) !== null
-    await abort(git, root, signal)
+    await abortIfStarted(git, root, stateHead, signal)
     onFailure(result, started)
   }
   return result
@@ -292,9 +266,7 @@ export async function mergeRevisionIntoCurrent(
 
   await runAbortableOp(git, root, {
     stateHead: 'MERGE_HEAD',
-    preflight: false,
     args: ['merge', '--no-edit', '--quiet', targetRef],
-    abort: abortMergeIfStarted,
     onFailure: result => {
       throw new VcsError(
         'merge-blocked',
@@ -343,9 +315,7 @@ export async function rebaseCurrentOntoRevision(
 
   await runAbortableOp(git, root, {
     stateHead: 'REBASE_HEAD',
-    preflight: false,
     args: ['rebase', targetArg],
-    abort: abortRebaseIfStarted,
     onFailure: result => {
       throw new VcsError(
         'rebase-blocked',

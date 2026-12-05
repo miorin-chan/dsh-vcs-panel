@@ -13,9 +13,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 import type { ApiFailure } from './api.js'
 import type { DialogConfirmValues, TagDialogRequest, TagRemotesState } from './useRepoActions.js'
-import { Dialog } from './Dialog.jsx'
+import { Dialog, DialogSelect } from './Dialog.jsx'
 import { errorMessage, formatPlural } from './format.js'
-import { Chevron } from './ui.jsx'
 
 /** Dialog, remote-list, and action state for one tag action. */
 export interface TagDialogProps {
@@ -69,11 +68,19 @@ export function TagDialog({ request, error, busy, blocked = false, remotes, onCa
   return (
     <Dialog
       titleId="vcs-tag-dialog-title"
+      title={title}
       busy={busy}
+      blocked={blocked}
+      error={error}
+      busyLabel={t('branch.working')}
+      t={t}
+      cancelAutofocus={!(pushing && remotes.status === 'ready' && remotes.list.length > 0)}
+      canSubmit={canSubmit}
+      danger={!pushing}
+      confirmLabel={pushing ? t('tag.pushAction') : t('branch.deleteAction')}
       onCancel={onCancel}
       onSubmit={submit}
     >
-      <h2 className="vcs-dialog-title" id="vcs-tag-dialog-title">{title}</h2>
       <p className="vcs-dialog-text">
         {pushing
           ? t('tag.pushText', { tag: request.tag })
@@ -82,43 +89,23 @@ export function TagDialog({ request, error, busy, blocked = false, remotes, onCa
       {pushing ? (
         <>
           <label className="vcs-dialog-label" htmlFor="vcs-tag-remote">{t('tag.remote')}</label>
-          <span className="vcs-dialog-select">
-            <select
-              ref={remoteRef}
-              id="vcs-tag-remote"
-              className="vcs-dialog-input"
-              value={remote}
-              title={remote || undefined}
-              disabled={busy || loading || failed || empty}
-              data-autofocus={remotes.status === 'ready' && remotes.list.length > 0 ? '' : undefined}
-              onChange={event => { setRemote(event.currentTarget.value) }}
-            >
-              {remotes.list.map(name => <option key={name} value={name}>{name}</option>)}
-            </select>
-            <span className="vcs-dialog-select-caret" aria-hidden="true"><Chevron open /></span>
-          </span>
+          <DialogSelect
+            selectRef={remoteRef}
+            id="vcs-tag-remote"
+            value={remote}
+            title={remote || undefined}
+            disabled={busy || loading || failed || empty}
+            data-autofocus={remotes.status === 'ready' && remotes.list.length > 0 ? '' : undefined}
+            onChange={event => { setRemote(event.currentTarget.value) }}
+          >
+            {remotes.list.map(name => <option key={name} value={name}>{name}</option>)}
+          </DialogSelect>
           {loading ? <p className="vcs-dialog-busy" role="status">{t('tag.remotesLoading')}</p> : null}
           {failed ? <p className="vcs-dialog-error" role="alert">{errorMessage(t, remotes.error)}</p> : null}
           {empty ? <p className="vcs-dialog-warning" role="alert">{t('tag.noRemotes')}</p> : null}
           {remotes.truncated ? <p className="vcs-dialog-busy">{formatPlural(t, 'tag.remotesTruncated', remotes.list.length, locale)}</p> : null}
         </>
       ) : null}
-      {error !== null ? <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p> : null}
-      {busy ? <p className="vcs-dialog-busy" role="status">{t('tag.working')}</p> : null}
-      {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
-      <div className="vcs-dialog-actions">
-        <button type="button" className="vcs-button" data-autofocus={pushing && remotes.status === 'ready' && remotes.list.length > 0 ? undefined : ''} disabled={busy} onClick={onCancel}>
-          {t('branch.cancel')}
-        </button>
-        <button
-          type="submit"
-          className={`vcs-button${pushing ? '' : ' vcs-button-danger'}`}
-          aria-disabled={!canSubmit ? 'true' : undefined}
-          aria-busy={busy ? 'true' : undefined}
-        >
-          {pushing ? t('tag.pushAction') : t('tag.deleteAction')}
-        </button>
-      </div>
     </Dialog>
   )
 }

@@ -247,7 +247,8 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.vcs-diff-hunk-btn[aria-disabled='true'] {
+.vcs-diff-hunk-btn[aria-disabled='true'],
+.vcs-diff-selection-btn[aria-disabled='true'] {
   cursor: default;
   opacity: 0.5;
 }
@@ -392,11 +393,6 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.vcs-diff-selection-btn[aria-disabled='true'] {
-  cursor: default;
-  opacity: 0.5;
-}
-
 .vcs-diff-sign {
   text-align: center;
   user-select: none;
@@ -476,18 +472,11 @@
   color: var(--shiki-token-string, var(--shiki-foreground));
 }
 
-.vcs-hl-string-expression {
-  color: var(--shiki-token-string-expression, var(--shiki-foreground));
-}
-
 .vcs-hl-comment {
   color: var(--shiki-token-comment, var(--shiki-foreground));
 }
 
-.vcs-hl-constant {
-  color: var(--shiki-token-constant, var(--shiki-foreground));
-}
-
+.vcs-hl-constant,
 .vcs-hl-number {
   color: var(--shiki-token-constant, var(--shiki-foreground));
 }

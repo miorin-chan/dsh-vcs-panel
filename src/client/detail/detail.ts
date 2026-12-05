@@ -350,6 +350,18 @@ export function rowAt(tops: readonly number[], offset: number): number {
   return found
 }
 
+/** Store one entry in a bounded LRU map, evicting the oldest entries past `limit`. */
+export function rememberLru<K, V>(cache: Map<K, V> | null | undefined, key: K, value: V, limit: number): void {
+  if (cache === undefined || cache === null) return
+  cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > limit) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) return
+    cache.delete(oldest)
+  }
+}
+
 /**
  * What one commit's toolbar says about the work behind it.
  * @param files - the commit's changed files.

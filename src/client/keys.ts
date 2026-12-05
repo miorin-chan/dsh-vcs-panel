@@ -106,6 +106,19 @@ export function unmodified(event: KeyEventLike): boolean {
   return typeof event.getModifierState === 'function' && event.getModifierState('AltGraph') === true
 }
 
+/** Whether a keydown event asks to open a context menu (`ContextMenu` or `Shift+F10`). */
+export function isContextMenuKey(event: { readonly key: string; readonly shiftKey?: boolean }): boolean {
+  return event.key === 'ContextMenu' || (event.shiftKey === true && event.key === 'F10')
+}
+
+/** Anchor coordinates for a keyboard-opened context menu below `element`. */
+export function anchorMenuPoint(
+  element: { getBoundingClientRect(): { left: number; top: number; height: number; bottom?: number } },
+): { clientX: number; clientY: number } {
+  const rect = element.getBoundingClientRect()
+  return { clientX: rect.left + 12, clientY: rect.bottom ?? (rect.top + rect.height) }
+}
+
 /**
  * The direction a key event asks for, or null when it asks for none.
  * @param event - the key event fields that matter.

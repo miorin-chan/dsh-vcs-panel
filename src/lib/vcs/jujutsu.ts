@@ -51,8 +51,8 @@ import { readJjOverview } from '../jujutsu-overview.js'
 import type { Limiter, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import { COMMIT_FILE_MAX } from '../commit.js'
-import { LOG_PAGE_MAX, LOG_SKIP_MAX } from '../log.js'
-import { isFullSha, validateRelPath } from '../paths.js'
+import { LOG_SKIP_MAX } from '../log.js'
+import { isFullSha, validateSha } from '../paths.js'
 import type { Worktree, WorktreeOptions } from '../worktrees.js'
 import type { VcsCapabilities } from './capabilities.js'
 import { JUJUTSU_CAPABILITIES } from './capabilities.js'
@@ -67,9 +67,6 @@ import type {
 } from './index.js'
 import { WORKING_COPY_NODE } from '../nodes.js'
 
-/** Revision inputs: the working-copy commit or a hexadecimal commit id. */
-const REVISION = /^[0-9a-fA-F]{7,64}$/u
-
 /** One snapshot read for a root, shared by waiters. */
 interface ObservedSnapshot {
   /** True until the snapshot command settles. */
@@ -82,26 +79,9 @@ interface ObservedSnapshot {
   promise: Promise<void>
 }
 
-/**
- * Clamp a number into a range.
- * @param value - the number.
- * @param min - lowest accepted value.
- * @param max - highest accepted value.
- * @returns the clamped value.
- */
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-/**
- * Accept the only revision values the client may send: `@` or an id.
- * @param value - the requested revision.
- * @returns the safe revision token, or undefined.
- */
+/** Accept the only revision values the client may send: `@` or an id. */
 function validateRevision(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  if (value === WORKING_COPY_NODE) return value
-  return REVISION.test(value) ? value.toLowerCase() : undefined
+  return value === WORKING_COPY_NODE ? value : validateSha(value)
 }
 
 /** The Jujutsu backend. */
@@ -209,10 +189,10 @@ export class JujutsuBackend {
    */
   async #observe(
     root: string,
-    signal: AbortSignal | undefined,
+    signal: AbortSignal,
     { fresh = false }: { fresh?: boolean } = {},
   ): Promise<void> {
-    if (signal?.aborted) throw abortError()
+    if (signal.aborted) throw abortError()
     let entry = this.#observed.get(root)
     if (entry !== undefined && !entry.pending && !fresh) return
 
@@ -239,46 +219,25 @@ export class JujutsuBackend {
       entry = created
     }
 
-    if (signal === undefined) {
-      entry.waiters += 1
-      try {
-        await entry.promise
-      } finally {
-        entry.waiters -= 1
-      }
-      return
-    }
-
     entry.waiters += 1
     await new Promise<void>((resolve, reject) => {
       let settled = false
-      const onAbort = () => {
+      const settle = (finish: () => void) => {
         if (settled) return
         settled = true
+        signal.removeEventListener('abort', onAbort)
         entry.waiters -= 1
+        finish()
+      }
+      const onAbort = () => settle(() => {
         if (entry.pending && entry.waiters === 0) {
           if (this.#observed.get(root) === entry) this.#observed.delete(root)
           entry.controller.abort()
         }
         reject(abortError())
-      }
+      })
       signal.addEventListener('abort', onAbort, { once: true })
-      entry.promise.then(
-        () => {
-          if (settled) return
-          settled = true
-          signal.removeEventListener('abort', onAbort)
-          entry.waiters -= 1
-          resolve()
-        },
-        error => {
-          if (settled) return
-          settled = true
-          signal.removeEventListener('abort', onAbort)
-          entry.waiters -= 1
-          reject(error)
-        },
-      )
+      entry.promise.then(() => settle(resolve), error => settle(() => reject(error)))
     })
   }
 
@@ -406,12 +365,7 @@ export class JujutsuBackend {
    * @returns the page.
    */
   async log(root: string, page: LogPage, signal: AbortSignal): Promise<LogPageAnswer> {
-    const ref = typeof page.ref === 'string' ? page.ref : JUJUTSU_CAPABILITIES.defaultRange
-    if (ref !== WORKING_COPY_NODE && ref !== 'all') {
-      throw badRequest('ref is @ or all.')
-    }
-    const limit = clamp(page.limit, 1, LOG_PAGE_MAX)
-    const skip = clamp(page.skip, 0, LOG_SKIP_MAX)
+    const { ref, limit, skip } = page
     const cap = Math.min(skip + limit, LOG_SKIP_MAX)
     if (cap <= skip) return { commits: [], truncated: false, nextSkip: null }
 
@@ -502,8 +456,7 @@ export class JujutsuBackend {
     }
     const rev = validateRevision(target.rev)
     if (rev === undefined) throw badRequest('rev must be @ or a hexadecimal commit id.')
-    const rel = validateRelPath(target.path)
-    if (rel === undefined) throw badRequest('path must be a repository-relative file path.')
+    const rel = target.path
 
     if (rev === WORKING_COPY_NODE) await this.#observe(root, signal)
     const output = await this.#read(

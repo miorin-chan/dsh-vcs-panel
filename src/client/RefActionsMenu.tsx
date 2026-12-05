@@ -12,9 +12,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
-import { branchActionMeta, isDestructiveAction } from './branch.js'
+import { branchActionMeta } from './branch.js'
 import type { BranchActionMeta } from './branch.js'
-import { commitActionMeta, isDestructiveCommitAction } from './commit.js'
+import { commitActionMeta } from './commit.js'
 import type { CommitActionMeta } from './commit.js'
 import { tagActionMeta } from './tag.js'
 import type { TagActionMeta } from './tag.js'
@@ -198,14 +198,11 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
       </p>
       {target.actions.map((action, index) => {
         const label = actionLabel(target, action, t)
-        const group = actionMeta(target.kind, action)?.group
+        const meta = actionMeta(target.kind, action)
+        const group = meta?.group
         const previousGroup = index > 0 ? actionMeta(target.kind, target.actions[index - 1])?.group : group
         const separated = index > 0 && group !== previousGroup
-        const destructive = target.kind === 'commit'
-          ? isDestructiveCommitAction(action)
-          : target.kind === 'stash' ? stashActionMeta(action)?.destructive === true
-            : target.kind === 'worktree' ? action === 'remove'
-              : target.kind === 'sync' ? false : isDestructiveAction(action)
+        const destructive = target.kind === 'worktree' ? action === 'remove' : meta?.destructive === true
         const disabledReason = target.disabledActions?.[action] ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
         const disabled = busy || disabledReason !== undefined
         return (

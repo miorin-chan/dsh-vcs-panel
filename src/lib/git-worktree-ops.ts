@@ -2,14 +2,13 @@ import { basename, join } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
 
-import type { CommandResult } from './command.js'
 import { canonicalDirectory } from './contain.js'
 import { badRequest, outputTooLarge, VcsError } from './errors.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory, hasGitOperation, redactDetail } from './git-utils.js'
 import { isFullSha, sameRepoPath } from './paths.js'
 import { refExists, validateRefFormat } from './ref-utils.js'
-import { checkWorktreeFiles, requireAbsentDestination } from './worktree-ops.js'
+import { checkWorktreeFiles, runWorktreeMutation } from './worktree-ops.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from './worktree-ops.js'
 import { gitCommonDirAt, parseGitWorktrees } from './worktrees.js'
 import type { GitWorktree, Worktree } from './worktrees.js'
@@ -59,29 +58,26 @@ export async function createGitWorktree(
   }
   const args = mode === 'detach' ? ['--detach', '--', path, oid]
     : mode === 'existing' ? ['--', path, branch!] : ['-b', branch!, '--', path, oid]
-  await recheck()
-  await requireAbsentDestination(ctx, path, signal)
-  changed()
-  let result: CommandResult | undefined
-  let failure: unknown
-  try {
-    result = await git.run(['-c', 'branch.autoSetupMerge=false', 'worktree', 'add', '--no-guess-remote', ...args], { cwd: root, signal })
-  } catch (error) {
-    if (signal.aborted) throw error
-    failure = error
-  }
-  const created = (await gitWorktreeRegistrations(git, root, signal)).find(entry => sameRepoPath(entry.path, path))
-  const exists = await ctx.fs.lstat(path, undefined, signal) !== undefined
-  const createdDir = exists ? await gitCommonDirAt(git, path, signal) : null
-  if (result?.exitCode === 0 && created !== undefined && !created.prunable && created.branch === (branch ?? null)
-    && (mode === 'existing' ? created.head !== null : created.head === oid)
-    && createdDir !== null && sameRepoPath(createdDir, common)) return
-
-  if (exists || created !== undefined || (mode === 'new' && fullRef !== undefined && await refExists(git, root, fullRef, signal))) {
-    throw new VcsError('worktree-partial', 'Git left a worktree directory, registration, or branch after creation failed.', redactDetail(result?.stderr ?? ''))
-  }
-  if (failure !== undefined) throw failure
-  throw new VcsError('worktree-failed', 'Git could not create the worktree.', redactDetail(result?.stderr ?? ''))
+  await runWorktreeMutation({
+    recheck,
+    absent: { ctx, path },
+    changed,
+    run: () => git.run(['-c', 'branch.autoSetupMerge=false', 'worktree', 'add', '--no-guess-remote', ...args], { cwd: root, signal }),
+    verify: async (result) => {
+      const created = (await gitWorktreeRegistrations(git, root, signal)).find(entry => sameRepoPath(entry.path, path))
+      const exists = await ctx.fs.lstat(path, undefined, signal) !== undefined
+      const createdDir = exists ? await gitCommonDirAt(git, path, signal) : null
+      if (result?.exitCode === 0 && created !== undefined && !created.prunable && created.branch === (branch ?? null)
+        && (mode === 'existing' ? created.head !== null : created.head === oid)
+        && createdDir !== null && sameRepoPath(createdDir, common)) return 'ok'
+      if (exists || created !== undefined || (mode === 'new' && fullRef !== undefined && await refExists(git, root, fullRef, signal))) {
+        return 'partial'
+      }
+      return 'failed'
+    },
+    partialMessage: 'Git left a worktree directory, registration, or branch after creation failed.',
+    failedMessage: 'Git could not create the worktree.',
+  }, signal)
 }
 
 export async function requireIdleGitWorktree(ctx: Context, gitDir: string, signal: AbortSignal): Promise<void> {
@@ -136,22 +132,18 @@ export async function removeGitWorktree(
   if (tree.branch == null && (tree.head === null || !await durableGitCommit(git, root, tree.head, signal))) {
     throw new VcsError('worktree-unreferenced', 'Create a branch or tag for this detached commit before removing the worktree.')
   }
-  await recheck()
-  changed()
-  let result: CommandResult | undefined
-  let failure: unknown
-  try {
-    result = await git.run(['-c', 'status.showUntrackedFiles=all', '-c', 'core.fsmonitor=false', 'worktree', 'remove', '--', path], { cwd: root, signal })
-  } catch (error) {
-    if (signal.aborted) throw error
-    failure = error
-  }
-  const registered = (await gitWorktreeRegistrations(git, root, signal)).some(entry => sameRepoPath(entry.path, path))
-  const exists = await ctx.fs.lstat(path, undefined, signal) !== undefined
-  if (result?.exitCode === 0 && !registered && !exists) return
-  if (!registered || !exists || await canonicalDirectory(ctx, gitDir, signal) === null) {
-    throw new VcsError('worktree-partial', 'Git only partially removed the worktree. Refresh and inspect the directory before retrying.', redactDetail(result?.stderr ?? ''))
-  }
-  if (failure !== undefined) throw failure
-  throw new VcsError('worktree-failed', 'Git could not remove the worktree.', redactDetail(result?.stderr ?? ''))
+  await runWorktreeMutation({
+    recheck,
+    changed,
+    run: () => git.run(['-c', 'status.showUntrackedFiles=all', '-c', 'core.fsmonitor=false', 'worktree', 'remove', '--', path], { cwd: root, signal }),
+    verify: async (result) => {
+      const registered = (await gitWorktreeRegistrations(git, root, signal)).some(entry => sameRepoPath(entry.path, path))
+      const exists = await ctx.fs.lstat(path, undefined, signal) !== undefined
+      if (result?.exitCode === 0 && !registered && !exists) return 'ok'
+      if (!registered || !exists || await canonicalDirectory(ctx, gitDir, signal) === null) return 'partial'
+      return 'failed'
+    },
+    partialMessage: 'Git only partially removed the worktree. Refresh and inspect the directory before retrying.',
+    failedMessage: 'Git could not remove the worktree.',
+  }, signal)
 }

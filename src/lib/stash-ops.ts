@@ -13,7 +13,7 @@ import { outputTooLarge, StashWriteError, VcsError } from './errors.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory, hasGitOperation, redactDetail } from './git-utils.js'
 import { snapshotIndex } from './index-transaction.js'
-import { isFullSha } from './paths.js'
+import { isFullSha, literalPathspec } from './paths.js'
 import { commitAt, refExists } from './ref-utils.js'
 import { readStashEntries, requireStash } from './stash.js'
 import { STASH_PATH_MAX } from './stash-types.js'
@@ -96,7 +96,7 @@ async function incomingObstructions(
     if (existing === undefined || removed.has(existing.path)) continue
     if (existing.type !== 'directory') obstructions.push(existing.path)
     else obstructions.push(...await read(git, [
-      'ls-files', '--others', '--directory', '--no-empty-directory', '-z', '--', `:(literal)${path}`,
+      'ls-files', '--others', '--directory', '--no-empty-directory', '-z', '--', literalPathspec(path),
     ], options).then(nulPaths))
   }
   return obstructions

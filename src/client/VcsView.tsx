@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import { ApiError, createApi, failureOf } from './api.js'
 import type {
@@ -29,7 +29,7 @@ import type { RevisionState, DetailPaneControl, DetailStatusState } from './deta
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
 import type { CommitActionsHandler, RefActionsHandler, StashActionsHandler } from './history/Timeline.jsx'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
-import type { MenuPoint, Notice } from './useRepoActions.js'
+import type { MenuPoint, Notice, RepoWrite } from './useRepoActions.js'
 import type { WorktreeChoice } from './worktrees.js'
 import {
   attachWorkingCopies, checkedWorktrees, preferredViewNode, repositoryWorktrees, sharedRefs,
@@ -67,6 +67,7 @@ import { useRepoActions } from './useRepoActions.js'
 import { useVcsWatch } from './useVcsWatch.js'
 import { useAutoFetch } from './useAutoFetch.js'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
+import { PaneResizer } from './ui.jsx'
 import { onPanelCommand } from './commands.js'
 import type { FilterId, PointerView } from './overview/model.js'
 import {
@@ -216,11 +217,6 @@ function historyOnlyRefresh(requester: string | null): boolean {
 /** Whether two path lists name the same paths in the same order. */
 function samePaths(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((path, index) => path === b[index])
-}
-
-/** Clamp a sidebar width. */
-function clampWidth(value: number): number {
-  return Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, value))
 }
 
 /** Copy a record without one key. */
@@ -376,7 +372,6 @@ export function VcsView({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef(sessionId)
   const logKeyRef = useRef('')
-  const dragRef = useRef<{ x: number; width: number } | null>(null)
   const attemptedDirsRef = useRef(new Map<string, number>())
   const directoryRequestsRef = useRef(new Map<string, AbortController>())
   const perRepoRef = useRef(new Map<string, PerRepoSelection>())
@@ -782,6 +777,22 @@ export function VcsView({
     return checkedWorktrees(catalog, selected).map(tree => tree.path)
   }, [])
 
+  /** Drop repository-scoped read state, caches, and in-flight sub-requests. */
+  const clearRepoReadState = useCallback(() => {
+    setStatuses({})
+    setLog(idleLog())
+    logKeyRef.current = ''
+    pageControllerRef.current?.abort()
+    pageControllerRef.current = null
+    setSingleView('timeline')
+    resetDirectories()
+    diffCacheRef.current.clear()
+    detailCacheRef.current.clear()
+    abortBranches()
+    clearBranches()
+    resetActionsUi()
+  }, [abortBranches, clearBranches, resetActionsUi, resetDirectories])
+
   /** Remember one repository's selection and restore the next one's. */
   const switchRepo = useCallback((entry: RepositoryInfo | null, node?: string) => {
     const nextRepo = entry?.path ?? null
@@ -813,19 +824,8 @@ export function VcsView({
     historyResumeRef.current = node === undefined && nextRepo !== null && saved !== undefined && saved.ref === ref
       ? { repo: nextRepo, ref, length: saved.historyLength }
       : null
-    setStatuses({})
-    setLog(idleLog())
-    logKeyRef.current = ''
-    pageControllerRef.current?.abort()
-    pageControllerRef.current = null
-    setSingleView('timeline')
+    clearRepoReadState()
     if (!current.tiled) setNotice(null, nextRepo)
-    resetDirectories()
-    diffCacheRef.current.clear()
-    detailCacheRef.current.clear()
-    abortBranches()
-    clearBranches()
-    resetActionsUi()
     anchorRef.current = reading?.anchor ?? null
     timelineScrollRef.current = node === undefined && nextRepo !== null ? repositoryScrollRef.current.get(nextRepo) ?? 0 : 0
     update({
@@ -839,7 +839,7 @@ export function VcsView({
       anchor: anchorRef.current,
       ref,
     })
-  }, [abortBranches, clearBranches, resetActionsUi, resetDirectories, selectDiscoveredWorktrees, setNotice, update])
+  }, [clearRepoReadState, selectDiscoveredWorktrees, setNotice, update])
 
   /** Change only the timeline within the current repository. */
   const toggleCheckedWorktree = (path: string) => {
@@ -962,10 +962,14 @@ export function VcsView({
     () => filterCounts(tileColumns.flatMap(column => column.view === null ? [] : [column.view])),
     [tileColumns],
   )
-  const tileHits = useMemo(() => tileTraversal.filter === null ? [] : traversal(
-    tileColumns.flatMap(column => column.view === null ? [] : [{ repo: column.entry.path, pointers: columnOrder(column.skeleton, column.view) }]),
-    tileTraversal.filter,
-  ), [tileColumns, tileTraversal.filter])
+  const orderedTilePointers = useMemo(
+    () => tileColumns.flatMap(column => column.view === null ? [] : [{ repo: column.entry.path, pointers: columnOrder(column.skeleton, column.view) }]),
+    [tileColumns],
+  )
+  const tileHits = useMemo(
+    () => tileTraversal.filter === null ? [] : traversal(orderedTilePointers, tileTraversal.filter),
+    [orderedTilePointers, tileTraversal.filter],
+  )
 
   // The pointer the timeline's selection names, marked in the overview.
   const pointerRepo = allScope ? selectedActivity?.entry.repo ?? null : state.repo
@@ -1167,10 +1171,7 @@ export function VcsView({
 
   /** Step to the next or previous pointer of one state; a spine holding it opens. */
   const stepTraversal = useCallback((filter: FilterId, direction: 1 | -1) => {
-    const hits = traversal(
-      tileColumns.flatMap(column => column.view === null ? [] : [{ repo: column.entry.path, pointers: columnOrder(column.skeleton, column.view) }]),
-      filter,
-    )
+    const hits = traversal(orderedTilePointers, filter)
     if (hits.length === 0) return
     const index = tileTraversal.filter === filter ? stepIndex(hits.length, tileTraversal.index, direction) : direction > 0 ? 0 : hits.length - 1
     const hit = hits[index]
@@ -1178,7 +1179,7 @@ export function VcsView({
     if (viewByPath.get(hit.repo)?.quiet === true && !stateRef.current.tileExpanded.includes(hit.repo)) {
       update({ tileExpanded: [...stateRef.current.tileExpanded, hit.repo] })
     }
-  }, [tileColumns, tileTraversal.filter, tileTraversal.index, update, viewByPath])
+  }, [orderedTilePointers, tileTraversal.filter, tileTraversal.index, update, viewByPath])
 
   const focusTilePointer = useCallback((id: string | null) => {
     setTileTraversal(previous => {
@@ -1466,14 +1467,10 @@ export function VcsView({
     activityReading.current.clear()
     activityDiffCache.current.clear()
     activityDetailCache.current.clear()
-    logKeyRef.current = ''
     setState(restored)
-    setStatuses({})
     setSettledStatusKey(null)
-    setLog(idleLog())
     setRepositories({ status: 'loading', list: [], truncated: false, worktreesTruncated: false, error: null })
-    resetDirectories()
-    setSingleView('timeline')
+    clearRepoReadState()
     setNotices(new Map())
     setFetchUpdates(new Map())
     setRepositoryManagement(null)
@@ -1483,9 +1480,6 @@ export function VcsView({
     consumedGraph.current = null
     overviewFocusRequestRef.current = null
     setOverviewPhase(restored.overview && !restored.tiled ? 'open' : 'closed')
-    clearBranches()
-    abortBranches()
-    resetActionsUi()
     pendingPointerActionRef.current = null
     setTileTraversal(NO_TRAVERSAL)
     navZoneRef.current = 'timeline'
@@ -1497,11 +1491,7 @@ export function VcsView({
     repositoryScrollRef.current.clear()
     historyResumeRef.current = null
     repositoryVcsRef.current.clear()
-    diffCacheRef.current.clear()
-    detailCacheRef.current.clear()
-    pageControllerRef.current?.abort()
-    pageControllerRef.current = null
-  }, [abortBranches, clearBranches, resetActionsUi, resetDirectories, sessionId])
+  }, [clearRepoReadState, sessionId])
 
   const availableTurnGraphs = useMemo(
     () => turnGraphs.filter(graph => repositories.list.some(entry => entry.path === graph.path)),
@@ -1789,23 +1779,23 @@ export function VcsView({
     update({ folds: { ...stateRef.current.folds, [key]: folded } })
   }, [update])
 
+  /** Focus and select one timeline node, switching to detail in single-column mode. */
+  const activateTimelineNode = useCallback((node: string) => {
+    panelOwnsFocusRef.current = true
+    pendingRestoreFocusRef.current = true
+    navZoneRef.current = singleColumn ? 'tree' : 'timeline'
+    selectNode(node, true)
+    if (singleColumn) {
+      pendingDetailFocusRef.current = true
+      setSingleView('detail')
+    }
+  }, [selectNode, singleColumn])
+
   /** Choose the node on one timeline row. */
   const selectRow = useCallback((index: number) => {
     const node = nodeAt(rows, index)
-    if (node === null) return
-    panelOwnsFocusRef.current = true
-    if (singleColumn) {
-      navZoneRef.current = 'tree'
-      pendingRestoreFocusRef.current = true
-      selectNode(node, true)
-      pendingDetailFocusRef.current = true
-      setSingleView('detail')
-      return
-    }
-    navZoneRef.current = 'timeline'
-    pendingRestoreFocusRef.current = true
-    selectNode(node, true)
-  }, [rows, selectNode, singleColumn])
+    if (node !== null) activateTimelineNode(node)
+  }, [activateTimelineNode, rows])
 
   /** Keyboard movement along the timeline; the selection follows the cursor. */
   const moveTimeline = useCallback((delta: number) => {
@@ -1943,20 +1933,7 @@ export function VcsView({
   }, [allScope, narrow, selectedActivity, update])
 
   /** Jump to a loaded commit named in the detail, such as a parent. */
-  const selectCommit = useCallback((sha: string) => {
-    panelOwnsFocusRef.current = true
-    if (singleColumn) {
-      navZoneRef.current = 'tree'
-      pendingRestoreFocusRef.current = true
-      selectNode(sha, true)
-      pendingDetailFocusRef.current = true
-      setSingleView('detail')
-      return
-    }
-    navZoneRef.current = 'timeline'
-    pendingRestoreFocusRef.current = true
-    selectNode(sha, true)
-  }, [selectNode, singleColumn])
+  const selectCommit = activateTimelineNode
 
   const selectedActivityRepo = selectedActivity?.entry.repo
   const isActivityCommitLoaded = (sha: string) => selectedActivityRepo !== undefined
@@ -2284,22 +2261,6 @@ export function VcsView({
     if (!singleColumn && showDetail) detailControl.current?.handleKeyDown(event)
   }
 
-  /** Drag the sidebar divider. */
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId)
-    } catch {
-      // A synthetic or already-released pointer simply skips capture.
-    }
-    dragRef.current = { x: event.clientX, width: state.sidebarWidth }
-  }
-  const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current === null) return
-    update({ sidebarWidth: clampWidth(dragRef.current.width + event.clientX - dragRef.current.x) })
-  }
-  const stopResize = (): void => { dragRef.current = null }
-
   const discoveryToolMissing = repositories.error?.code === 'vcs-missing'
 
   const missingToolMessage = missingTool ? (
@@ -2354,6 +2315,19 @@ export function VcsView({
     />
   )
 
+  const topBarWrite: RepoWrite | null = actions.activeWrite
+    ?? (refreshing === 'worktree' ? { domain: 'worktree', action: 'create' }
+      : refreshing === 'sync' ? { domain: 'sync', action: 'sync' }
+      : refreshing === 'stage' ? { domain: 'stage', action: 'stage' }
+      : null)
+  const dialogCommon = {
+    error: actions.dialogError,
+    busy: actions.dialogWriting,
+    blocked: actions.repoBusy && !actions.dialogWriting,
+    onCancel: actions.cancelDialog,
+    t,
+  }
+
   return (
     <div
       ref={rootRef}
@@ -2389,7 +2363,7 @@ export function VcsView({
         onCreateWorktree={actions.openWorktreeCreate}
         onWorktreeActions={actions.openWorktreeActions}
         repoBusy={actions.repoBusy}
-        worktreeBusy={actions.worktreeBusy || refreshing === 'worktree'}
+        activeWrite={topBarWrite}
         sessionPath={repoInfo?.enclosing === true ? state.repo : null}
         status={checkedPaths.length > 1 ? null : status.data}
         capabilities={capabilities}
@@ -2399,8 +2373,6 @@ export function VcsView({
         refreshing={allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'}
         revalidating={Object.values(statuses).some(entry => entry.status === 'refreshing')}
         onSync={() => { void actions.sync() }}
-        syncing={actions.syncing || refreshing === 'sync'}
-        syncBusy={actions.syncBusy ?? (refreshing === 'sync' ? 'sync' : null)}
         onSyncMenu={currentGitRepo === null || repoInfo === null ? undefined : (point, element) => {
           const branch = status.data?.branch
           const view = viewByPath.get(currentGitRepo)
@@ -2413,7 +2385,6 @@ export function VcsView({
             hasRemotes: view === undefined ? undefined : view.remotes.length > 0,
           }, point, { element })
         }}
-        staging={actions.staging || refreshing === 'stage'}
         branches={branches.list}
         branchesStatus={branches.status}
         branchesError={branches.error}
@@ -2422,10 +2393,6 @@ export function VcsView({
         onSwitchBranch={branch => { void actions.switchBranch(branch) }}
         onBranchActions={actions.openBranchActions}
         onRestoreFocus={() => { if (!restoreNavFocus()) pendingReadyFocusRef.current = true }}
-        switching={actions.switching}
-        branchBusy={actions.branchBusy}
-        tagBusy={actions.tagBusy}
-        commitBusy={actions.commitBusy}
         notice={notice?.domain === 'worktree' ? null : notice}
         twoColumns={state.twoColumns}
         twoColumnsFit={!narrow}
@@ -2559,24 +2526,13 @@ export function VcsView({
               </section>
             ) : null}
             {!singleColumn ? (
-              <div
+              <PaneResizer
                 className="vcs-resizer"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t('panel.resize')}
-                aria-valuenow={state.sidebarWidth}
-                aria-valuemin={SIDEBAR_MIN}
-                aria-valuemax={SIDEBAR_MAX}
-                tabIndex={0}
-                onPointerDown={startResize}
-                onPointerMove={resize}
-                onPointerUp={stopResize}
-                onPointerCancel={stopResize}
-                onKeyDown={event => {
-                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-                  event.preventDefault()
-                  update({ sidebarWidth: clampWidth(state.sidebarWidth + (event.key === 'ArrowLeft' ? -16 : 16)) })
-                }}
+                label={t('panel.resize')}
+                value={state.sidebarWidth}
+                min={SIDEBAR_MIN}
+                max={SIDEBAR_MAX}
+                onResize={sidebarWidth => { update({ sidebarWidth }) }}
               />
             ) : null}
             {showDetail ? (
@@ -2691,73 +2647,53 @@ export function VcsView({
       {actions.dialog === null ? null : actions.dialog.domain === 'branch' ? (
         <BranchDialog
           key={`${actions.dialog.kind}:${actions.dialog.branch}`}
+          {...dialogCommon}
           request={actions.dialog}
-          error={actions.dialogError}
-          busy={actions.dialogWriting}
-          blocked={actions.repoBusy && !actions.dialogWriting}
           branches={branches.list}
           loadBranches={(tileAnchorActions ? baseCapabilities : capabilities)?.branchSwitch === true ? loadBranches : undefined}
           onClearError={actions.clearDialogError}
-          onCancel={actions.cancelDialog}
           onConfirm={actions.confirmDialog}
-          t={t}
         />
       ) : actions.dialog.domain === 'tag' ? (
         <TagDialog
           key={`${actions.dialog.kind}:${actions.dialog.tag}`}
+          {...dialogCommon}
           request={actions.dialog}
-          error={actions.dialogError}
-          busy={actions.dialogWriting}
-          blocked={actions.repoBusy && !actions.dialogWriting}
           remotes={actions.tagRemotes}
-          onCancel={actions.cancelDialog}
           onConfirm={actions.confirmDialog}
-          t={t}
           locale={locale}
         />
       ) : actions.dialog.domain === 'worktree' ? (
         <WorktreeDialog
           key={`${actions.dialog.repo}:${actions.dialog.kind}`}
+          {...dialogCommon}
           request={actions.dialog}
-          error={actions.dialogError}
-          busy={actions.dialogWriting}
-          blocked={actions.repoBusy && !actions.dialogWriting}
           branches={branches.list.filter(branch => !branch.current && !branch.occupied
             && !worktrees.some(tree => tree.branch === branch.name))}
           branchesStatus={branches.status}
           branchesError={branches.error}
           branchesTruncated={branches.truncated}
           loadBranches={loadBranches}
-          onCancel={actions.cancelDialog}
           onConfirm={actions.confirmWorktree}
-          t={t}
         />
       ) : actions.dialog.domain === 'stash' ? (
         <StashDialog
           key={actions.dialog.kind === 'push' ? actions.dialog.repo : `${actions.dialog.kind}:${actions.dialog.stash.sha}`}
+          {...dialogCommon}
           api={api}
           request={actions.dialog}
-          error={actions.dialogError}
-          busy={actions.dialogWriting}
-          blocked={actions.repoBusy && !actions.dialogWriting}
-          onCancel={actions.cancelDialog}
           onConfirm={actions.confirmStash}
           onBranch={actions.branchFromStash}
           onClearError={actions.clearDialogError}
           onMissing={refreshMissingStash}
-          t={t}
           locale={locale}
         />
       ) : (
         <CommitDialog
           key={`${actions.dialog.kind}:${actions.dialog.sha}`}
+          {...dialogCommon}
           request={actions.dialog}
-          error={actions.dialogError}
-          busy={actions.dialogWriting}
-          blocked={actions.repoBusy && !actions.dialogWriting}
-          onCancel={actions.cancelDialog}
           onConfirm={actions.confirmDialog}
-          t={t}
         />
       )}
     </div>

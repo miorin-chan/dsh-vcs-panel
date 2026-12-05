@@ -1,19 +1,16 @@
-import { basename, join, resolve } from 'node:path'
+import { basename, join } from 'node:path'
 
 import type { Context } from '@deepseek-ai/cordis'
 
-import type { CommandResult } from './command.js'
-import { canonicalDirectory } from './contain.js'
 import { badRequest, outputTooLarge, VcsError } from './errors.js'
 import { GitRunner } from './git.js'
-import { redactDetail } from './git-utils.js'
-import { gitDirectory } from './git-utils.js'
+import { gitDirectory, redactDetail } from './git-utils.js'
 import { durableGitCommit, gitWorktreeRegistrations, requireIdleGitWorktree, requireNoPrivateGitRefs } from './git-worktree-ops.js'
 import type { JujutsuRunner } from './jujutsu.js'
-import { jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from './jujutsu-worktrees.js'
+import { jjCommonDirAt, readJjPointerTarget, readWorkspaces, WORKSPACE_LIST } from './jujutsu-worktrees.js'
 import type { JjWorkspaceRecord } from './jujutsu-worktrees.js'
 import { isFullSha, sameRepoPath } from './paths.js'
-import { checkWorktreeFiles, requireAbsentDestination } from './worktree-ops.js'
+import { checkWorktreeFiles, runWorktreeMutation } from './worktree-ops.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from './worktree-ops.js'
 import { gitCommonDirAt } from './worktrees.js'
 import type { Worktree } from './worktrees.js'
@@ -48,31 +45,26 @@ export async function createJjWorkspace(
     }
   }
   const args = ['workspace', 'add', `--name=${name}`, ...(parent === undefined ? [] : [`--revision=${parent}`]), '--', path]
-  await recheck()
-  await requireAbsentDestination(ctx, path, signal)
-  changed()
-  let result: CommandResult | undefined
-  let failure: unknown
-  try {
-    result = await runner.run(args, { cwd: root, signal })
-  } catch (error) {
-    if (signal.aborted) throw error
-    failure = error
-  }
-  const after = await registrations(runner, root, signal, false)
-  const exists = await ctx.fs.lstat(path, undefined, signal) !== undefined
-  const created = after.some(entry => entry.name === name)
-  const createdDir = exists ? await jjCommonDirAt(ctx, path, signal) : null
-  if (result?.exitCode === 0 && created && createdDir !== null && sameRepoPath(createdDir, common)) {
-    // Old CLI versions can confirm the named registration and store without reporting paths.
-    const catalog = await readWorkspaces(runner, root, WORKSPACE_LIST, signal)
-    if (catalog === null || catalog.some(entry => entry.name === name && entry.path !== null && sameRepoPath(entry.path, path))) return
-  }
-  if (exists || created) {
-    throw new VcsError('worktree-partial', 'Jujutsu left a directory or workspace registration after creation failed.', redactDetail(result?.stderr ?? ''))
-  }
-  if (failure !== undefined) throw failure
-  throw new VcsError('worktree-failed', 'Jujutsu could not create the workspace.', redactDetail(result?.stderr ?? ''))
+  await runWorktreeMutation({
+    recheck,
+    absent: { ctx, path },
+    changed,
+    run: () => runner.run(args, { cwd: root, signal }),
+    verify: async (result) => {
+      const after = await registrations(runner, root, signal, false)
+      const exists = await ctx.fs.lstat(path, undefined, signal) !== undefined
+      const created = after.some(entry => entry.name === name)
+      const createdDir = exists ? await jjCommonDirAt(ctx, path, signal) : null
+      if (result?.exitCode === 0 && created && createdDir !== null && sameRepoPath(createdDir, common)) {
+        // Old CLI versions can confirm the named registration and store without reporting paths.
+        const catalog = await readWorkspaces(runner, root, WORKSPACE_LIST, signal)
+        if (catalog === null || catalog.some(entry => entry.name === name && entry.path !== null && sameRepoPath(entry.path, path))) return 'ok'
+      }
+      return exists || created ? 'partial' : 'failed'
+    },
+    partialMessage: 'Jujutsu left a directory or workspace registration after creation failed.',
+    failedMessage: 'Jujutsu could not create the workspace.',
+  }, signal)
 }
 
 /** Native forget and remove both unlink the Git worktree when colocated. */
@@ -82,12 +74,7 @@ async function checkColocatedWorkspace(
   const marker = await ctx.fs.lstat(join(tree.path, '.git'), undefined, signal)
   if (marker === undefined) return null
   const git = new GitRunner(ctx)
-  const store = join(common, 'store')
-  const pointerTarget = await ctx.fs.resolve(join(store, 'git_target'), { signal })
-  const pointerInfo = await ctx.fs.stat(pointerTarget, signal)
-  const pointer = pointerInfo?.type === 'file' ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(await ctx.fs.readBytes(pointerTarget, signal, 16 * 1024)) : ''
-  const gitCommon = pointer === '' || pointer.includes('\0') ? null : await canonicalDirectory(ctx, resolve(store, pointer), signal)
+  const gitCommon = await readJjPointerTarget(ctx, join(common, 'store'), 'git_target', signal)
   const actual = marker.type === 'file' && await git.resolve(signal) !== null ? await gitCommonDirAt(git, tree.path, signal) : null
   if (actual === null || gitCommon === null || !sameRepoPath(actual, gitCommon)) {
     throw new VcsError('worktree-protected', 'This workspace contains Git metadata from another repository.')
@@ -152,31 +139,27 @@ export async function deleteJjWorkspace(
   if (tree.name === undefined || jjDirectory?.type !== 'directory' || repoLink?.type !== 'file') {
     throw new VcsError('worktree-protected', 'The linked workspace metadata could not be verified.')
   }
+  const workspaceName = tree.name
   if (action === 'remove' && !await supportsJjWorkspaceRemove(runner, root, signal)) {
     throw new VcsError('worktree-unsupported', 'This Jujutsu version can forget workspaces but cannot remove them.')
   }
   const gitDir = await checkColocatedWorkspace(ctx, runner, common, tree, signal)
   if (action === 'remove') await requireSnapshottedFiles(ctx, runner, tree.path, gitDir !== null, signal)
-  await recheck()
-  changed()
-  let result: CommandResult | undefined
-  let failure: unknown
-  try {
-    result = await runner.run(['workspace', action, '--', tree.name], { cwd: root, signal })
-  } catch (error) {
-    if (signal.aborted) throw error
-    failure = error
-  }
-  const entries = await registrations(runner, root, signal)
-  const registered = entries.some(entry => entry.name === tree.name || entry.path !== null && sameRepoPath(entry.path, tree.path))
-  const exists = (await ctx.fs.lstat(tree.path, undefined, signal))?.type === 'directory'
-  const expectedExists = action === 'forget'
-  const gitLinked = gitDir !== null && (await ctx.fs.lstat(join(tree.path, '.git'), undefined, signal) !== undefined
-    || await ctx.fs.lstat(gitDir, undefined, signal) !== undefined)
-  if (result?.exitCode === 0 && !registered && exists === expectedExists && !gitLinked) return
-  if (!registered || !exists || gitDir !== null && await ctx.fs.lstat(join(tree.path, '.git'), undefined, signal) === undefined) {
-    throw new VcsError('worktree-partial', 'Jujutsu partially changed the workspace. Refresh and inspect its registration and files before retrying.', redactDetail(result?.stderr ?? ''))
-  }
-  if (failure !== undefined) throw failure
-  throw new VcsError('worktree-failed', 'Jujutsu could not finish the workspace operation.', redactDetail(result?.stderr ?? ''))
+  await runWorktreeMutation({
+    recheck,
+    changed,
+    run: () => runner.run(['workspace', action, '--', workspaceName], { cwd: root, signal }),
+    verify: async (result) => {
+      const entries = await registrations(runner, root, signal)
+      const registered = entries.some(entry => entry.name === workspaceName || entry.path !== null && sameRepoPath(entry.path, tree.path))
+      const exists = (await ctx.fs.lstat(tree.path, undefined, signal))?.type === 'directory'
+      const gitLinked = gitDir !== null && (await ctx.fs.lstat(join(tree.path, '.git'), undefined, signal) !== undefined
+        || await ctx.fs.lstat(gitDir, undefined, signal) !== undefined)
+      if (result?.exitCode === 0 && !registered && exists === (action === 'forget') && !gitLinked) return 'ok'
+      if (!registered || !exists || gitDir !== null && await ctx.fs.lstat(join(tree.path, '.git'), undefined, signal) === undefined) return 'partial'
+      return 'failed'
+    },
+    partialMessage: 'Jujutsu partially changed the workspace. Refresh and inspect its registration and files before retrying.',
+    failedMessage: 'Jujutsu could not finish the workspace operation.',
+  }, signal)
 }

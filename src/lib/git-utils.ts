@@ -160,27 +160,15 @@ export async function remoteNames(git: GitRunner, root: string, signal?: AbortSi
   return remotes.sort((first, second) => second.length - first.length)
 }
 
-/** Whether a configured remote name can safely receive `refs/remotes/<remote>/…` tracking refs. */
-export async function isUsableRemote(
-  git: GitRunner,
-  root: string,
-  remote: string,
-  remotes: readonly string[],
-  signal?: AbortSignal,
-): Promise<boolean> {
-  if (remote === '.' || !remotes.includes(remote) || remote.length > 255 || /\s/u.test(remote) || UNSAFE_NAME.test(remote)) {
-    return false
-  }
-  return (await git.run(['check-ref-format', `refs/remotes/${remote}/dsh-fetch`], { cwd: root, signal })).exitCode === 0
-}
-
 /** List unique configured remotes that pass ref-format and name safety checks. */
 export async function listUsableRemotes(git: GitRunner, root: string, signal?: AbortSignal): Promise<string[]> {
   const listed = await git.ok(['remote'], { cwd: root, signal })
-  const candidates = [...new Set(listed.stdout.split('\n').filter(Boolean))]
   const usable: string[] = []
-  for (const remote of candidates) {
-    if (await isUsableRemote(git, root, remote, candidates, signal)) usable.push(remote)
+  for (const remote of new Set(listed.stdout.split('\n').filter(Boolean))) {
+    if (remote === '.' || remote.length > 255 || /\s/u.test(remote) || UNSAFE_NAME.test(remote)) continue
+    if ((await git.run(['check-ref-format', `refs/remotes/${remote}/dsh-fetch`], { cwd: root, signal })).exitCode === 0) {
+      usable.push(remote)
+    }
   }
   return usable
 }

@@ -34,7 +34,8 @@
   stroke-width: 0;
 }
 
-.vcs-graph-dot-head {
+.vcs-graph-dot-head,
+.vcs-graph-dot-working {
   stroke-width: 2;
 }
 
@@ -62,11 +63,6 @@
   fill: none;
   stroke-width: 1.5;
   opacity: 0.35;
-}
-
-/* The working-copy commit is real history: a solid hollow ring, not dashed. */
-.vcs-graph-dot-working {
-  stroke-width: 2;
 }
 
 .vcs-graph-dot-burst {

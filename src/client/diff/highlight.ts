@@ -45,64 +45,33 @@ export const TOKEN_KINDS: readonly TokenKind[] = Object.freeze([
   'link',
 ])
 
+const EXTENSION_GROUPS: readonly (readonly [string, readonly string[]])[] = [
+  ['javascript', ['js', 'jsx', 'mjs', 'cjs']],
+  ['typescript', ['ts', 'tsx', 'mts', 'cts']],
+  ['json', ['json', 'jsonc']],
+  ['css', ['css', 'scss', 'less']],
+  ['html', ['html', 'htm', 'xml', 'svg', 'vue', 'svelte']],
+  ['markdown', ['md', 'mdx', 'markdown']],
+  ['python', ['py', 'pyi', 'pyw']],
+  ['shell', ['sh', 'bash', 'zsh', 'ksh', 'fish']],
+  ['go', ['go']],
+  ['rust', ['rs']],
+  ['java', ['java']],
+  ['kotlin', ['kt', 'kts']],
+  ['c', ['c', 'h', 'm']],
+  ['cpp', ['cc', 'cpp', 'cxx', 'hpp', 'hh', 'hxx', 'mm']],
+  ['ruby', ['rb', 'rake', 'gemspec']],
+  ['php', ['php', 'phtml']],
+  ['yaml', ['yaml', 'yml']],
+  ['toml', ['toml']],
+  ['sql', ['sql']],
+  ['lua', ['lua']],
+]
+
 /** Extension to canonical language id. A missing or unknown extension is unsupported. */
-const EXTENSION_LANGUAGES: Readonly<Record<string, string | undefined>> = Object.freeze({
-  js: 'javascript',
-  jsx: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  ts: 'typescript',
-  tsx: 'typescript',
-  mts: 'typescript',
-  cts: 'typescript',
-  json: 'json',
-  jsonc: 'json',
-  css: 'css',
-  scss: 'css',
-  less: 'css',
-  html: 'html',
-  htm: 'html',
-  xml: 'html',
-  svg: 'html',
-  vue: 'html',
-  svelte: 'html',
-  md: 'markdown',
-  mdx: 'markdown',
-  markdown: 'markdown',
-  py: 'python',
-  pyi: 'python',
-  pyw: 'python',
-  sh: 'shell',
-  bash: 'shell',
-  zsh: 'shell',
-  ksh: 'shell',
-  fish: 'shell',
-  go: 'go',
-  rs: 'rust',
-  java: 'java',
-  kt: 'kotlin',
-  kts: 'kotlin',
-  c: 'c',
-  h: 'c',
-  m: 'c',
-  cc: 'cpp',
-  cpp: 'cpp',
-  cxx: 'cpp',
-  hpp: 'cpp',
-  hh: 'cpp',
-  hxx: 'cpp',
-  mm: 'cpp',
-  rb: 'ruby',
-  rake: 'ruby',
-  gemspec: 'ruby',
-  php: 'php',
-  phtml: 'php',
-  yaml: 'yaml',
-  yml: 'yaml',
-  toml: 'toml',
-  sql: 'sql',
-  lua: 'lua',
-})
+const EXTENSION_LANGUAGES: Readonly<Record<string, string | undefined>> = Object.freeze(
+  Object.fromEntries(EXTENSION_GROUPS.flatMap(([lang, exts]) => exts.map(ext => [ext, lang] as const))),
+)
 
 /**
  * Resolve a file path to a supported language id.
@@ -255,13 +224,13 @@ const JS_KEYWORDS = words(`
   try typeof var void while with yield async await static of from as get set
 `)
 
-const TS_KEYWORDS = words(`
-  break case catch class const continue debugger default delete do else export extends
-  finally for function if import in instanceof let new return super switch this throw
-  try typeof var void while with yield async await static of from as get set
-  interface type enum namespace declare abstract readonly implements private protected
-  public keyof infer is asserts satisfies override module global
-`)
+const TS_KEYWORDS = new Set([
+  ...JS_KEYWORDS,
+  ...words(`
+    interface type enum namespace declare abstract readonly implements private protected
+    public keyof infer is asserts satisfies override module global
+  `),
+])
 
 const JS_CONSTANTS = words('true false null undefined NaN Infinity')
 const TS_TYPES = words('any unknown never string number boolean bigint symbol object void')
@@ -773,31 +742,31 @@ function scanHtmlTag(line: string, start: number, out: LineEmitter): number {
   return i
 }
 
+/** Scan an in-progress or newly opened `<!-- ... -->` comment; returns next index or -1. */
+function scanHtmlComment(
+  line: string, i: number, state: ScanState, key: 'htmlComment' | 'markdownComment', out: LineEmitter,
+): number {
+  const continuing = state[key] === true
+  if (!continuing && !line.startsWith('<!--', i)) return -1
+  const close = line.indexOf('-->', continuing ? i : i + 4)
+  if (close === -1) {
+    state[key] = true
+    out.push(line.slice(i), 'comment')
+    return line.length
+  }
+  out.push(line.slice(i, close + 3), 'comment')
+  state[key] = false
+  return close + 3
+}
+
 /** HTML / XML / SVG / Vue / Svelte template scanner. */
 function scanHtml(line: string, state: ScanState): CodeToken[] {
   const out = lineEmitter()
   let i = 0
   while (i < line.length) {
-    if (state.htmlComment) {
-      const close = line.indexOf('-->', i)
-      if (close === -1) {
-        out.push(line.slice(i), 'comment')
-        return out.finish()
-      }
-      out.push(line.slice(i, close + 3), 'comment')
-      i = close + 3
-      state.htmlComment = false
-      continue
-    }
-    if (line.startsWith('<!--', i)) {
-      const close = line.indexOf('-->', i + 4)
-      if (close === -1) {
-        state.htmlComment = true
-        out.push(line.slice(i), 'comment')
-        return out.finish()
-      }
-      out.push(line.slice(i, close + 3), 'comment')
-      i = close + 3
+    const afterComment = scanHtmlComment(line, i, state, 'htmlComment', out)
+    if (afterComment !== -1) {
+      i = afterComment
       continue
     }
     const ch = line[i]
@@ -857,26 +826,9 @@ function scanMarkdown(line: string, state: ScanState): CodeToken[] {
 
   let i = 0
   while (i < line.length) {
-    if (state.markdownComment) {
-      const close = line.indexOf('-->', i)
-      if (close === -1) {
-        out.push(line.slice(i), 'comment')
-        return out.finish()
-      }
-      out.push(line.slice(i, close + 3), 'comment')
-      i = close + 3
-      state.markdownComment = false
-      continue
-    }
-    if (line.startsWith('<!--', i)) {
-      const close = line.indexOf('-->', i + 4)
-      if (close === -1) {
-        state.markdownComment = true
-        out.push(line.slice(i), 'comment')
-        return out.finish()
-      }
-      out.push(line.slice(i, close + 3), 'comment')
-      i = close + 3
+    const afterComment = scanHtmlComment(line, i, state, 'markdownComment', out)
+    if (afterComment !== -1) {
+      i = afterComment
       continue
     }
     const ch = line[i]
@@ -1027,84 +979,80 @@ function scanScalar(line: string, from: number, to: number, out: LineEmitter, co
   }
 }
 
-const YAML_CONSTANTS = words('true false null yes no on off')
-
-/** YAML/yml scanner. */
-function scanYaml(line: string, state: ScanState): CodeToken[] {
+/** Scan one YAML or TOML `key <sep> value` line with `#` comments. */
+function scanKeyValueLine(
+  line: string,
+  separator: ':' | '=',
+  constants: ReadonlySet<string>,
+  scanPrefix: (line: string, i: number, end: number, out: LineEmitter) => number | null,
+): CodeToken[] {
   const out = lineEmitter()
   const commentAt = findHashComment(line, 0)
   const end = commentAt === -1 ? line.length : commentAt
   let i = 0
   while (i < end && isSpaceCode(line.charCodeAt(i))) i += 1
   out.push(line.slice(0, i), undefined)
-  if (i < end && line[i] === '-' && (i + 1 >= end || isSpaceCode(line.charCodeAt(i + 1)))) {
-    out.push('-', 'punctuation')
-    i += 1
-    const spaces = i
-    while (i < end && isSpaceCode(line.charCodeAt(i))) i += 1
-    out.push(line.slice(spaces, i), undefined)
-  }
-  if (i < end && line[i] === '[') {
-    scanScalar(line, i, end, out, YAML_CONSTANTS)
-  } else {
-    const colon = findSeparator(line, i, end, ':')
-    if (colon === -1) {
-      scanScalar(line, i, end, out, YAML_CONSTANTS)
+  const afterPrefix = scanPrefix(line, i, end, out)
+  if (afterPrefix !== null) {
+    const sep = findSeparator(line, afterPrefix, end, separator)
+    if (sep === -1) {
+      scanScalar(line, afterPrefix, end, out, constants)
     } else {
-      const rawKey = line.slice(i, colon)
+      const rawKey = line.slice(afterPrefix, sep)
       const key = rawKey.trimEnd()
       if (key !== '') {
         const quoted = (key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))
         out.push(key, quoted ? 'string' : 'parameter')
         out.push(rawKey.slice(key.length), undefined)
       }
-      out.push(':', 'punctuation')
-      scanScalar(line, colon + 1, end, out, YAML_CONSTANTS)
+      out.push(separator, 'punctuation')
+      scanScalar(line, sep + 1, end, out, constants)
     }
   }
   if (commentAt !== -1) out.push(line.slice(commentAt), 'comment')
   return out.finish()
 }
 
+const YAML_CONSTANTS = words('true false null yes no on off')
+
+/** YAML/yml scanner. */
+function scanYaml(line: string): CodeToken[] {
+  return scanKeyValueLine(line, ':', YAML_CONSTANTS, (text, i, end, out) => {
+    let cursor = i
+    if (cursor < end && text[cursor] === '-' && (cursor + 1 >= end || isSpaceCode(text.charCodeAt(cursor + 1)))) {
+      out.push('-', 'punctuation')
+      cursor += 1
+      const spaces = cursor
+      while (cursor < end && isSpaceCode(text.charCodeAt(cursor))) cursor += 1
+      out.push(text.slice(spaces, cursor), undefined)
+    }
+    if (cursor < end && text[cursor] === '[') {
+      scanScalar(text, cursor, end, out, YAML_CONSTANTS)
+      return null
+    }
+    return cursor
+  })
+}
+
 const TOML_CONSTANTS = words('true false')
 
 /** TOML scanner. */
-function scanToml(line: string, state: ScanState): CodeToken[] {
-  const out = lineEmitter()
-  const commentAt = findHashComment(line, 0)
-  const end = commentAt === -1 ? line.length : commentAt
-  let i = 0
-  while (i < end && isSpaceCode(line.charCodeAt(i))) i += 1
-  out.push(line.slice(0, i), undefined)
-  if (i < end && line[i] === '[') {
-    const close = line.indexOf(']', i + 1)
-    if (close !== -1 && close < end) {
-      out.push('[', 'punctuation')
-      out.push(line.slice(i + 1, close), 'keyword')
-      out.push(']', 'punctuation')
-      i = close + 1
-      scanScalar(line, i, end, out, TOML_CONSTANTS)
-    } else {
-      scanScalar(line, i, end, out, TOML_CONSTANTS)
-    }
-  } else {
-    const equals = findSeparator(line, i, end, '=')
-    if (equals === -1) {
-      scanScalar(line, i, end, out, TOML_CONSTANTS)
-    } else {
-      const rawKey = line.slice(i, equals)
-      const key = rawKey.trimEnd()
-      if (key !== '') {
-        const quoted = (key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))
-        out.push(key, quoted ? 'string' : 'parameter')
-        out.push(rawKey.slice(key.length), undefined)
+function scanToml(line: string): CodeToken[] {
+  return scanKeyValueLine(line, '=', TOML_CONSTANTS, (text, i, end, out) => {
+    if (i < end && text[i] === '[') {
+      const close = text.indexOf(']', i + 1)
+      if (close !== -1 && close < end) {
+        out.push('[', 'punctuation')
+        out.push(text.slice(i + 1, close), 'keyword')
+        out.push(']', 'punctuation')
+        scanScalar(text, close + 1, end, out, TOML_CONSTANTS)
+      } else {
+        scanScalar(text, i, end, out, TOML_CONSTANTS)
       }
-      out.push('=', 'punctuation')
-      scanScalar(line, equals + 1, end, out, TOML_CONSTANTS)
+      return null
     }
-  }
-  if (commentAt !== -1) out.push(line.slice(commentAt), 'comment')
-  return out.finish()
+    return i
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -1136,137 +1084,25 @@ function cStyleScanner(overrides: Partial<LanguageSpec>): LineScanner {
   return (line, state) => scanCStyle(line, state, spec)
 }
 
+const SLASH_COMMENTS = { lineComments: ['//'], blockComment: true } as const
+
 const SCANNERS: ReadonlyMap<string, LineScanner> = new Map<string, LineScanner>([
-  ['javascript', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    backtickString: true,
-    keywords: JS_KEYWORDS,
-    constants: JS_CONSTANTS,
-    declKeywords: words('function class interface enum'),
-  })],
-  ['typescript', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    backtickString: true,
-    keywords: TS_KEYWORDS,
-    constants: JS_CONSTANTS,
-    types: TS_TYPES,
-    declKeywords: words('function class interface enum namespace type'),
-  })],
-  ['json', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    quotes: ['"'],
-    constants: JSON_CONSTANTS,
-  })],
-  ['css', cStyleScanner({
-    blockComment: true,
-    hashColor: true,
-    atWords: CSS_AT_RULES,
-    keywords: CSS_KEYWORDS,
-  })],
-  ['python', cStyleScanner({
-    hashComment: true,
-    tripleQuotes: ['"""', "'''"],
-    keywords: PYTHON_KEYWORDS,
-    constants: PYTHON_CONSTANTS,
-    declKeywords: words('def class'),
-  })],
-  ['shell', cStyleScanner({
-    backtickString: true,
-    hashComment: true,
-    variablePrefixes: ['$'],
-    keywords: SHELL_KEYWORDS,
-    constants: SHELL_CONSTANTS,
-    declKeywords: words('function'),
-  })],
-  ['go', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    backtickString: true,
-    keywords: GO_KEYWORDS,
-    constants: GO_CONSTANTS,
-    types: GO_TYPES,
-    declKeywords: words('func type'),
-  })],
-  ['rust', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    quotes: ['"'],
-    keywords: RUST_KEYWORDS,
-    constants: RUST_CONSTANTS,
-    types: RUST_TYPES,
-    declKeywords: words('fn struct enum trait impl'),
-  })],
-  ['java', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    keywords: JAVA_KEYWORDS,
-    constants: JAVA_CONSTANTS,
-    types: JAVA_TYPES,
-    declKeywords: words('class interface enum record'),
-  })],
-  ['kotlin', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    tripleQuotes: ['"""'],
-    keywords: KOTLIN_KEYWORDS,
-    constants: KOTLIN_CONSTANTS,
-    types: KOTLIN_TYPES,
-    declKeywords: words('fun class interface object enum'),
-  })],
-  ['c', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    keywords: C_KEYWORDS,
-    constants: C_CONSTANTS,
-    types: C_TYPES,
-    declKeywords: words('struct enum union'),
-  })],
-  ['cpp', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    keywords: CPP_KEYWORDS,
-    constants: CPP_CONSTANTS,
-    types: CPP_TYPES,
-    declKeywords: words('class struct enum union namespace'),
-  })],
-  ['ruby', cStyleScanner({
-    backtickString: true,
-    hashComment: true,
-    rubyBlockComment: true,
-    variablePrefixes: ['$', '@'],
-    keywords: RUBY_KEYWORDS,
-    constants: RUBY_CONSTANTS,
-    declKeywords: words('def class module'),
-  })],
-  ['php', cStyleScanner({
-    lineComments: ['//'],
-    blockComment: true,
-    backtickString: true,
-    hashComment: true,
-    variablePrefixes: ['$'],
-    keywords: PHP_KEYWORDS,
-    constants: PHP_CONSTANTS,
-    types: PHP_TYPES,
-    declKeywords: words('function class interface trait enum'),
-  })],
-  ['sql', cStyleScanner({
-    lineComments: ['--'],
-    blockComment: true,
-    quotes: ["'", '"', '`'],
-    uppercase: true,
-    keywords: SQL_KEYWORDS,
-    constants: SQL_CONSTANTS,
-  })],
-  ['lua', cStyleScanner({
-    lineComments: ['--'],
-    luaLongBracket: true,
-    keywords: LUA_KEYWORDS,
-    constants: LUA_CONSTANTS,
-    declKeywords: words('function'),
-  })],
+  ['javascript', cStyleScanner({ ...SLASH_COMMENTS, backtickString: true, keywords: JS_KEYWORDS, constants: JS_CONSTANTS, declKeywords: words('function class interface enum') })],
+  ['typescript', cStyleScanner({ ...SLASH_COMMENTS, backtickString: true, keywords: TS_KEYWORDS, constants: JS_CONSTANTS, types: TS_TYPES, declKeywords: words('function class interface enum namespace type') })],
+  ['json', cStyleScanner({ ...SLASH_COMMENTS, quotes: ['"'], constants: JSON_CONSTANTS })],
+  ['css', cStyleScanner({ blockComment: true, hashColor: true, atWords: CSS_AT_RULES, keywords: CSS_KEYWORDS })],
+  ['python', cStyleScanner({ hashComment: true, tripleQuotes: ['"""', "'''"], keywords: PYTHON_KEYWORDS, constants: PYTHON_CONSTANTS, declKeywords: words('def class') })],
+  ['shell', cStyleScanner({ backtickString: true, hashComment: true, variablePrefixes: ['$'], keywords: SHELL_KEYWORDS, constants: SHELL_CONSTANTS, declKeywords: words('function') })],
+  ['go', cStyleScanner({ ...SLASH_COMMENTS, backtickString: true, keywords: GO_KEYWORDS, constants: GO_CONSTANTS, types: GO_TYPES, declKeywords: words('func type') })],
+  ['rust', cStyleScanner({ ...SLASH_COMMENTS, quotes: ['"'], keywords: RUST_KEYWORDS, constants: RUST_CONSTANTS, types: RUST_TYPES, declKeywords: words('fn struct enum trait impl') })],
+  ['java', cStyleScanner({ ...SLASH_COMMENTS, keywords: JAVA_KEYWORDS, constants: JAVA_CONSTANTS, types: JAVA_TYPES, declKeywords: words('class interface enum record') })],
+  ['kotlin', cStyleScanner({ ...SLASH_COMMENTS, tripleQuotes: ['"""'], keywords: KOTLIN_KEYWORDS, constants: KOTLIN_CONSTANTS, types: KOTLIN_TYPES, declKeywords: words('fun class interface object enum') })],
+  ['c', cStyleScanner({ ...SLASH_COMMENTS, keywords: C_KEYWORDS, constants: C_CONSTANTS, types: C_TYPES, declKeywords: words('struct enum union') })],
+  ['cpp', cStyleScanner({ ...SLASH_COMMENTS, keywords: CPP_KEYWORDS, constants: CPP_CONSTANTS, types: CPP_TYPES, declKeywords: words('class struct enum union namespace') })],
+  ['ruby', cStyleScanner({ backtickString: true, hashComment: true, rubyBlockComment: true, variablePrefixes: ['$', '@'], keywords: RUBY_KEYWORDS, constants: RUBY_CONSTANTS, declKeywords: words('def class module') })],
+  ['php', cStyleScanner({ ...SLASH_COMMENTS, backtickString: true, hashComment: true, variablePrefixes: ['$'], keywords: PHP_KEYWORDS, constants: PHP_CONSTANTS, types: PHP_TYPES, declKeywords: words('function class interface trait enum') })],
+  ['sql', cStyleScanner({ lineComments: ['--'], blockComment: true, quotes: ["'", '"', '`'], uppercase: true, keywords: SQL_KEYWORDS, constants: SQL_CONSTANTS })],
+  ['lua', cStyleScanner({ lineComments: ['--'], luaLongBracket: true, keywords: LUA_KEYWORDS, constants: LUA_CONSTANTS, declKeywords: words('function') })],
   ['html', scanHtml],
   ['markdown', scanMarkdown],
   ['yaml', scanYaml],

@@ -28,7 +28,7 @@ import type { ConnectionFetchMethod } from '@deepseek-ai/dsh-client-connection'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { createHandlers } from '../lib/handlers.js'
-import type { RouteHandler, VcsRouteHandlers } from '../lib/handlers.js'
+import type { VcsRouteHandlers } from '../lib/handlers.js'
 import { createTurnTracker } from '../lib/turns.js'
 import { createBackends } from '../lib/vcs/index.js'
 import { createWatchHub } from '../lib/watch.js'
@@ -45,13 +45,8 @@ export const inject = ['connection', 'sessions', 'subprocess', 'fs']
 /** The methods a route can own. */
 type RouteMethod = Extract<ConnectionFetchMethod, 'GET' | 'POST'>
 
-/** One route: a single method-to-handler pair, or a method map for several. */
-interface RouteEntry {
-  readonly path: string
-  readonly key?: keyof VcsRouteHandlers
-  readonly method?: RouteMethod
-  readonly handlers?: Readonly<Partial<Record<RouteMethod, keyof VcsRouteHandlers>>>
-}
+/** Map each registered HTTP method on one path to its handler key. */
+type RouteHandlers = Readonly<Partial<Record<RouteMethod, keyof VcsRouteHandlers>>>
 
 /**
  * Connection registers each exact path once, with all methods for that path.
@@ -59,33 +54,33 @@ interface RouteEntry {
  * write runs to completion once started, bounded only by the plugin lifetime,
  * so a closed tab never cuts a push, fast-forward, or switch short.
  */
-const ROUTES: readonly RouteEntry[] = [
-  { path: '/api/vcs.repositories', key: 'repositories', method: 'GET' },
-  { path: '/api/vcs.repository-config', handlers: { GET: 'repositoryConfig', POST: 'saveRepositoryConfig' } },
-  { path: '/api/vcs.repository-preview', key: 'repositoryPreview', method: 'GET' },
-  { path: '/api/vcs.repository-scan', key: 'repositoryScan', method: 'GET' },
-  { path: '/api/vcs.overview', key: 'overview', method: 'GET' },
-  { path: '/api/vcs.activity', key: 'activity', method: 'GET' },
-  { path: '/api/vcs.watch', key: 'watch', method: 'GET' },
-  { path: '/api/vcs.status', key: 'status', method: 'GET' },
-  { path: '/api/vcs.branches', key: 'branches', method: 'GET' },
-  { path: '/api/vcs.remotes', key: 'remotes', method: 'GET' },
-  { path: '/api/vcs.untracked', key: 'untracked', method: 'GET' },
-  { path: '/api/vcs.diff', key: 'diff', method: 'GET' },
-  { path: '/api/vcs.log', key: 'log', method: 'GET' },
-  { path: '/api/vcs.commit', key: 'commit', method: 'GET' },
-  { path: '/api/vcs.stash', handlers: { GET: 'stash', POST: 'stashOp' } },
-  { path: '/api/vcs.stash-check', key: 'stashCheck', method: 'GET' },
-  { path: '/api/vcs.turn', key: 'turn', method: 'GET' },
-  { path: '/api/vcs.fetch', key: 'fetch', method: 'POST' },
-  { path: '/api/vcs.sync', key: 'sync', method: 'POST' },
-  { path: '/api/vcs.switch', key: 'switchBranch', method: 'POST' },
-  { path: '/api/vcs.branch', key: 'branchOp', method: 'POST' },
-  { path: '/api/vcs.tag', key: 'tagOp', method: 'POST' },
-  { path: '/api/vcs.commit-op', key: 'commitOp', method: 'POST' },
-  { path: '/api/vcs.worktree', key: 'worktreeOp', method: 'POST' },
-  { path: '/api/vcs.stage', key: 'stage', method: 'POST' },
-  { path: '/api/vcs.stage-history', key: 'stageHistory', method: 'POST' },
+const ROUTES: readonly (readonly [string, RouteHandlers])[] = [
+  ['/api/vcs.repositories', { GET: 'repositories' }],
+  ['/api/vcs.repository-config', { GET: 'repositoryConfig', POST: 'saveRepositoryConfig' }],
+  ['/api/vcs.repository-preview', { GET: 'repositoryPreview' }],
+  ['/api/vcs.repository-scan', { GET: 'repositoryScan' }],
+  ['/api/vcs.overview', { GET: 'overview' }],
+  ['/api/vcs.activity', { GET: 'activity' }],
+  ['/api/vcs.watch', { GET: 'watch' }],
+  ['/api/vcs.status', { GET: 'status' }],
+  ['/api/vcs.branches', { GET: 'branches' }],
+  ['/api/vcs.remotes', { GET: 'remotes' }],
+  ['/api/vcs.untracked', { GET: 'untracked' }],
+  ['/api/vcs.diff', { GET: 'diff' }],
+  ['/api/vcs.log', { GET: 'log' }],
+  ['/api/vcs.commit', { GET: 'commit' }],
+  ['/api/vcs.stash', { GET: 'stash', POST: 'stashOp' }],
+  ['/api/vcs.stash-check', { GET: 'stashCheck' }],
+  ['/api/vcs.turn', { GET: 'turn' }],
+  ['/api/vcs.fetch', { POST: 'fetch' }],
+  ['/api/vcs.sync', { POST: 'sync' }],
+  ['/api/vcs.switch', { POST: 'switchBranch' }],
+  ['/api/vcs.branch', { POST: 'branchOp' }],
+  ['/api/vcs.tag', { POST: 'tagOp' }],
+  ['/api/vcs.commit-op', { POST: 'commitOp' }],
+  ['/api/vcs.worktree', { POST: 'worktreeOp' }],
+  ['/api/vcs.stage', { POST: 'stage' }],
+  ['/api/vcs.stage-history', { POST: 'stageHistory' }],
 ]
 
 /** The normalized row config. */
@@ -102,17 +97,6 @@ export interface VcsPanelConfig {
 export function normalizeConfig(raw: unknown): VcsPanelConfig {
   const enabled = !(raw !== null && typeof raw === 'object' && 'enabled' in raw && raw.enabled === false)
   return { enabled }
-}
-
-/** The handler key a route maps one method to; every registered method has one. */
-function handlerFor(
-  handlers: VcsRouteHandlers,
-  byMethod: Readonly<Partial<Record<RouteMethod, keyof VcsRouteHandlers>>>,
-  method: string,
-): RouteHandler {
-  const key = byMethod[method as RouteMethod]
-  if (key === undefined) throw new Error(`dsh-vcs-panel: no handler for ${method}`)
-  return handlers[key]
 }
 
 /**
@@ -137,29 +121,26 @@ export function apply(ctx: Context, config: unknown): void {
 
   const handlers = createHandlers(ctx, { backends, turnTracker, watchHub, signal: lifetime.signal })
 
-  for (const route of ROUTES) {
-    const byMethod = route.handlers
-      ?? (route.method !== undefined && route.key !== undefined ? { [route.method]: route.key } : {})
+  for (const [path, byMethod] of ROUTES) {
     ctx.effect(
       () => ctx.connection.fetch.register({
-        path: route.path,
+        path,
         methods: Object.keys(byMethod) as RouteMethod[],
         requestBody: 'buffered',
         fetch: async (request: Request): Promise<Response> => {
-          // The watch hub owns the original request for the lifetime of its
-          // stream. A transient Request clone can lose its abort link to GC.
-          if (route.key === 'watch') return handlers.watch(request)
-          // Fetch cancels preflight when a tab leaves, but keeps an admitted
-          // flight usable by other windows and manual callers.
-          if (route.key === 'fetch') return handlers.fetch(request)
-          return handlerFor(handlers, byMethod, request.method)(new Request(request, {
+          const key = byMethod[request.method as RouteMethod]
+          if (key === undefined) throw new Error(`dsh-vcs-panel: no handler for ${request.method}`)
+          // Watch owns the original request for its stream lifetime; fetch cancels
+          // preflight on tab leave while keeping an admitted flight shared.
+          if (key === 'watch' || key === 'fetch') return handlers[key](request)
+          return handlers[key](new Request(request, {
             signal: request.method === 'GET'
               ? AbortSignal.any([request.signal, lifetime.signal])
               : lifetime.signal,
           }))
         },
       }),
-      `dsh-vcs-panel: ${route.path}`,
+      `dsh-vcs-panel: ${path}`,
     )
   }
 }

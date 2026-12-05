@@ -20,6 +20,8 @@ import { TIMEOUT_MS } from '../command.js'
 import type { RunOptions } from '../command.js'
 import {
   badRequest,
+  errorCode,
+  errorMessage,
   notFound,
   outputTooLarge,
   VcsError,
@@ -30,7 +32,6 @@ import {
   parseCommitMetadata,
   readCommitFiles,
 } from '../commit.js'
-import type { DiffHunk } from '../diff.js'
 import {
   countRenderedLines,
   decodeFileContent,
@@ -44,13 +45,13 @@ import {
 import { GitRunner } from '../git.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_PAGE_MAX, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
 import { WORKING_TREE_NODE } from '../nodes.js'
-import { EMPTY_TREE, isFullSha, validateRelPath, validateSha } from '../paths.js'
+import { EMPTY_TREE, isFullSha, literalPathspec, validateRelPath } from '../paths.js'
 import type { IndexHead, IndexTransactionRunner } from '../index-transaction.js'
 import type { StatusBranch } from '../status.js'
 import { buildStatusGroups, parseNumstat, parsePorcelainV2 } from '../status.js'
 import { containPath } from '../contain.js'
 import { gitDirectory, listGitRemotes, redactDetail, remoteNames } from '../git-utils.js'
-import { requireLocalBranch } from '../ref-utils.js'
+import { requireCommit, requireLocalBranch } from '../ref-utils.js'
 import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
 import { runGitBranchOp } from '../branch-ops.js'
 import type { GitTagOpResult, GitTagRequest } from '../tag-ops.js'
@@ -68,12 +69,7 @@ import {
   applyIndexPatch, readStagingPatch, requireStagingFiles, requireStagingTarget, selectedIndexPatch,
   staleDiff, stagingSourceFits, stagingUnsupported, updateIndexFiles,
 } from '../staging.js'
-import type {
-  StagedLineAddress,
-  StagingFilesRequest,
-  StagingPatch,
-  StagingTargetRequest,
-} from '../staging.js'
+import type { StagingPatch } from '../staging.js'
 import { StageHistory } from '../stage-history.js'
 import type { StageHistoryTips, StageReplayResult, StageResult } from '../stage-history.js'
 import type { Worktree, WorktreeOptions } from '../worktrees.js'
@@ -89,6 +85,7 @@ import type {
   CommitAnswer,
   DiffAnswer,
   DiffTarget,
+  GitStageTarget,
   LogPage,
   LogPageAnswer,
   RemoteListing,
@@ -118,104 +115,9 @@ function requireHead(branch: StatusBranch, head: IndexHead): void {
   if (head.oid !== branch.oid || head.ref !== ref) throw staleDiff()
 }
 
-/**
- * One property of a caught failure, read only for classification.
- * @param error - the caught value.
- * @param key - which diagnostic property.
- * @returns the value, or undefined when the caught value has no such property.
- */
-function errorPart(error: unknown, key: 'code' | 'message'): unknown {
-  if (typeof error !== 'object' || error === null) return undefined
-  if (key === 'code') return 'code' in error ? error.code : undefined
-  return 'message' in error ? error.message : undefined
-}
-
-/** The stable code a caught failure carries, for classification only. */
-function caughtCode(error: unknown): unknown {
-  return errorPart(error, 'code')
-}
-
 /** The error text a caught filesystem failure carries, for classification only. */
 function caughtText(error: unknown): string {
-  return `${String(errorPart(error, 'code') ?? '')} ${String(errorPart(error, 'message') ?? '')}`
-}
-
-/** One single-file staging write, as the route validated it. */
-interface SingleFileStageTarget extends StagingTargetRequest {
-  /** Fingerprint of the comparison the selected lines came from. */
-  fingerprint?: string
-  /** Selected changed-line addresses. */
-  lines?: StagedLineAddress[]
-  /** Never present on a single-file write; whole-file writes carry it instead. */
-  files?: undefined
-}
-
-/** One staging write: whole files, or selected lines of one file. */
-type GitStageTarget = SingleFileStageTarget | StagingFilesRequest
-
-/** What one #readDiff call may receive: a route target or a staging target. */
-interface ReadDiffTarget {
-  /** `staged`, `unstaged`, `untracked`, `commit`, `stash`, or `stash-untracked`. */
-  scope?: unknown
-  /** Repository-relative file path. */
-  path?: unknown
-  /** Rename source. */
-  oldPath?: unknown
-  /** Commit id, for a commit comparison. */
-  rev?: unknown
-  /** True for a read-only worktree preview. */
-  readOnly?: boolean
-}
-
-/** One text comparison as this backend parses it, before the public answer adds staging state. */
-interface GitTextDiff {
-  /** Which state. */
-  kind: 'text'
-  /** Repository-relative path. */
-  path: string
-  /** False when the old side is `/dev/null`. */
-  before: boolean
-  /** False when the new side is `/dev/null`. */
-  after: boolean
-  /** The hunks to render. */
-  hunks: DiffHunk[]
-  /** Shared-side object id the comparison saw, when known. */
-  indexOid?: string
-  /** Patch a line-staging write is checked against. */
-  stagingPatch?: StagingPatch
-}
-
-/** A closed comparison, as this backend parses it. */
-interface GitClosedDiff {
-  /** Which closed state. */
-  kind: 'oversized' | 'binary'
-  /** Repository-relative path. */
-  path: string
-}
-
-/** One comparison answer before the public answer adds staging state. */
-type GitDiffAnswer = GitClosedDiff | GitTextDiff
-
-/**
- * Prefix a repository-relative path with git's `literal` pathspec magic.
- * Without it a path that starts with `:` would be read as pathspec magic
- * (glob or exclude), which can widen the match far beyond the named file.
- * @param path - a validated repository-relative path.
- * @returns the literal pathspec.
- */
-function literalPathspec(path: string): string {
-  return `:(literal)${path}`
-}
-
-/**
- * Clamp a number into a range.
- * @param value - the number.
- * @param min - lowest accepted value.
- * @param max - highest accepted value.
- * @returns the clamped value.
- */
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
+  return `${errorCode(error) ?? ''} ${errorMessage(error)}`
 }
 
 /**
@@ -493,7 +395,7 @@ export class GitBackend {
       }
       return lines + finalLine
     } catch (error) {
-      if (caughtCode(error) === 'FS_NOT_TEXT') return 0
+      if (errorCode(error) === 'FS_NOT_TEXT') return 0
       throw error
     }
   }
@@ -559,15 +461,7 @@ export class GitBackend {
    * @returns the two commits to compare.
    */
   async resolveDiffCommit(rawRev: unknown, root: string, signal: AbortSignal): Promise<{ from: string, to: string }> {
-    const rev = validateSha(rawRev)
-    if (rev === undefined) throw badRequest('rev must be a hexadecimal commit id.')
-    const resolved = await this.git.run(['rev-parse', '--verify', `${rev}^{commit}`], {
-      cwd: root,
-      signal,
-    })
-    if (resolved.exitCode !== 0 || resolved.lossy) throw notFound('That commit is not available.')
-    const to = resolved.stdout.trim()
-    if (!isFullSha(to)) throw notFound('That commit is not available.')
+    const to = await requireCommit(this.git, root, rawRev, signal, 'rev')
 
     const parentsResult = await this.git.run(['rev-list', '--parents', '-n', '1', to], {
       cwd: root,
@@ -610,16 +504,6 @@ export class GitBackend {
     if (result.lossy) throw outputTooLarge()
     if (result.exitCode !== 0) return false
     return parseNumstat(result.stdout).get(rel)?.binary === true
-  }
-
-  /**
-   * Reject a request whose path names a directory or a broad pathspec rather
-   * than the single file the view renders.
-   * @param type - the object type git reported.
-   * @returns nothing; throws for a tree.
-   */
-  refuseDirectory(type: string): void {
-    if (type === 'tree') throw badRequest('The path names a directory, not a file.')
   }
 
   /**
@@ -681,7 +565,7 @@ export class GitBackend {
     signal: AbortSignal,
     allowStaging: boolean,
     git: IndexTransactionRunner = this.git,
-  ): Promise<GitDiffAnswer> {
+  ): Promise<DiffAnswer> {
     const info = await this.ctx.fs.stat(target, signal).catch(() => undefined)
     if (info === undefined) throw notFound('That file is not present.')
     if (info.type !== 'file') throw badRequest('That path is not a file.')
@@ -797,11 +681,11 @@ export class GitBackend {
     requireHead(file.branch, head)
     if (fingerprint !== undefined || lines !== undefined) {
       if (file.renamed) throw stagingUnsupported()
-      let comparison: GitDiffAnswer
+      let comparison: DiffAnswer
       try {
         comparison = await this.#readDiff(root, target, signal, git)
       } catch (error) {
-        if (caughtCode(error) === 'not-found' || caughtCode(error) === 'bad-request') throw staleDiff()
+        if (errorCode(error) === 'not-found' || errorCode(error) === 'bad-request') throw staleDiff()
         throw error
       }
       if (comparison.kind !== 'text') throw stagingUnsupported()
@@ -828,20 +712,13 @@ export class GitBackend {
    */
   async #readDiff(
     root: string,
-    target: ReadDiffTarget,
+    target: DiffTarget,
     signal: AbortSignal,
     git: IndexTransactionRunner = this.git,
-  ): Promise<GitDiffAnswer> {
-    const scope = target.scope
-    if (typeof scope !== 'string' || !SCOPES.has(scope)) {
+  ): Promise<DiffAnswer> {
+    const { scope, path: rel, oldPath } = target
+    if (!SCOPES.has(scope)) {
       throw badRequest('scope is unstaged, staged, untracked, commit, stash, or stash-untracked.')
-    }
-    const rel = validateRelPath(target.path)
-    if (rel === undefined) throw badRequest('path must be a repository-relative file path.')
-    const rawOldPath = target.oldPath
-    const oldPath = rawOldPath === null || rawOldPath === undefined ? undefined : validateRelPath(rawOldPath)
-    if (rawOldPath !== null && rawOldPath !== undefined && oldPath === undefined) {
-      throw badRequest('oldPath must be a repository-relative file path.')
     }
 
     const stashScope = scope === 'stash' || scope === 'stash-untracked'
@@ -910,7 +787,7 @@ export class GitBackend {
       }
       if (range !== undefined) {
         const type = await this.commitPathType(root, range.to, rel, signal)
-        this.refuseDirectory(type)
+        if (type === 'tree') throw badRequest('The path names a directory, not a file.')
         if (type !== 'blob') throw notFound('That file is not part of the comparison.')
       } else if (scope === 'staged') {
         if (!(await this.trackedInIndex(root, rel, signal, git))) {
@@ -945,10 +822,7 @@ export class GitBackend {
    * @returns the page.
    */
   async log(root: string, page: LogPage, signal: AbortSignal): Promise<LogPageAnswer> {
-    const ref = typeof page.ref === 'string' ? page.ref : GIT_CAPABILITIES.defaultRange
-    if (ref !== 'HEAD' && ref !== 'all') throw badRequest('ref is HEAD or all.')
-    const limit = clamp(page.limit, 1, LOG_PAGE_MAX)
-    const skip = clamp(page.skip, 0, LOG_SKIP_MAX)
+    const { ref, limit, skip } = page
 
     const args = ['--topo-order', `--format=${LOG_FORMAT}`, `--max-count=${limit}`, `--skip=${skip}`]
     const firstPage = () => skip === 0 ? listStashes(this.git, root, signal) : {}
@@ -1012,15 +886,7 @@ export class GitBackend {
    * @returns the commit.
    */
   async commit(root: string, rawSha: unknown, signal: AbortSignal): Promise<CommitAnswer> {
-    const sha = validateSha(rawSha)
-    if (sha === undefined) throw badRequest('sha must be a hexadecimal commit id.')
-    const resolved = await this.git.run(['rev-parse', '--verify', `${sha}^{commit}`], {
-      cwd: root,
-      signal,
-    })
-    if (resolved.exitCode !== 0 || resolved.lossy) throw notFound('That commit is not available.')
-    const full = resolved.stdout.trim()
-    if (!isFullSha(full)) throw notFound('That commit is not available.')
+    const full = await requireCommit(this.git, root, rawSha, signal)
 
     const [metadataResult, refsResult, headSymbolic, headCommit] = await Promise.all([
       this.git.run(

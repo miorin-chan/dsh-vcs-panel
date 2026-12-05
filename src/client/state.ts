@@ -172,8 +172,8 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-/** Whether a value is a plain object to read persisted fields from. */
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Whether a value is a non-null object to read fields from. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object'
 }
 

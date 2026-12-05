@@ -13,6 +13,7 @@
  */
 
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { isRecord } from './state.js'
 
 /**
  * Definition kind; the Engine requires the Location-data key to equal it, so
@@ -71,11 +72,6 @@ export interface TrackedTurn {
   readonly data?: {
     get(key: string): unknown
   }
-}
-
-/** Whether a decoded value is an object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object'
 }
 
 /** Read one Engine event through the local shape this definition declares. */

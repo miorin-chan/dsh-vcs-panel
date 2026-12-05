@@ -23,7 +23,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from './activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from './activity.js'
 import { canonicalDirectory } from './contain.js'
-import { abortError, badRequest, errorResponse, json, notFound, VcsError } from './errors.js'
+import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from './errors.js'
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
 import { createFetchSchedule } from './fetch-schedule.js'
 import type { FetchAnswer } from './fetch-schedule.js'
@@ -46,6 +46,7 @@ import {
 import type { DiscoveredRepository, SaveRepositoryConfigBody } from './repositories.js'
 import { DIFF_MAX_LINES } from './diff.js'
 import { STAGING_FILES_MAX, STAGING_FILES_SCOPES, STAGING_SCOPES, stagingUnsupported } from './staging.js'
+import type { StagedLineAddress, StagingFileRequest, StagingFilesScope, StagingScope } from './staging.js'
 import { stageHistoryError } from './index-transaction.js'
 import { EMPTY_STAGE_HISTORY } from './stage-history.js'
 import type { TurnTracker } from './turns.js'
@@ -165,13 +166,6 @@ interface GroupedRepository {
   worktrees?: Worktree[]
 }
 
-/** One file a group or folder write names. */
-interface StagingFile {
-  path: string
-  oldPath?: string
-  directory?: true
-}
-
 /** One selected worktree's path and head, as the log route answers. */
 interface WorktreeHead {
   path: string
@@ -199,34 +193,19 @@ interface RunWriteOptions {
   changed?: () => boolean
 }
 
-/** Whether a parsed JSON value is an object the routes can read fields from. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-/** One changed line address. */
-interface LineAddress {
-  hunk: number
-  line: number
-}
-
 /** Whether a parsed value is a changed line address. */
-function isLineAddress(value: unknown): value is LineAddress {
+function isLineAddress(value: unknown): value is StagedLineAddress {
   if (value === null || typeof value !== 'object') return false
   if (!('hunk' in value) || !('line' in value)) return false
   return typeof value.hunk === 'number' && Number.isSafeInteger(value.hunk) && value.hunk >= 0
     && typeof value.line === 'number' && Number.isSafeInteger(value.line) && value.line >= 0
 }
 
-/** The `code` field a caught failure reports, when it has one. */
-function failureCode(error: unknown): string | undefined {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return undefined
-  return typeof error.code === 'string' ? error.code : undefined
-}
-
-/** The route's session id text as the branded id the session store keys on. */
-function sessionIdOf(id: string): SessionId {
-  return id as SessionId
+/** Read an optional boolean field from a JSON write body. */
+function optionalBoolean(body: Record<string, unknown>, key: string): boolean {
+  const value = body[key]
+  if (value !== undefined && typeof value !== 'boolean') throw badRequest(`${key} must be a boolean.`)
+  return value === true
 }
 
 /**
@@ -270,7 +249,7 @@ function readNonNegativeInteger(value: string | null): number | undefined {
  * @param body - the request.
  * @returns the files.
  */
-function readStagingFiles(body: Record<string, unknown>): StagingFile[] {
+function readStagingFiles(body: Record<string, unknown>): { scope: StagingFilesScope; files: StagingFileRequest[] } {
   const { scope, files } = body
   if (typeof scope !== 'string' || !STAGING_FILES_SCOPES.has(scope)) throw badRequest('scope is staged or unstaged for several files.')
   if (body.path !== undefined || body.oldPath !== undefined || body.fingerprint !== undefined || body.lines !== undefined) {
@@ -281,23 +260,26 @@ function readStagingFiles(body: Record<string, unknown>): StagingFile[] {
   }
   const entries: readonly unknown[] = files
   const seen = new Set<string>()
-  return entries.map(file => {
-    if (!isRecord(file) || typeof file.path !== 'string') {
-      throw badRequest('Each file names a repository-relative path.')
-    }
-    const directory = file.path.endsWith('/')
-    const path = validateRelPath(directory ? file.path.slice(0, -1) : file.path)
-    if (path === undefined || (directory && scope !== 'unstaged')) {
-      throw badRequest('Each file names a repository-relative path; only staging names an untracked directory.')
-    }
-    const oldPath = validateRelPath(file.oldPath)
-    if (file.oldPath != null && (oldPath === undefined || oldPath === path || directory)) {
-      throw badRequest('oldPath must name a different repository-relative file.')
-    }
-    if (seen.has(path)) throw badRequest('Each file appears once.')
-    seen.add(path)
-    return { path, ...(oldPath === undefined ? {} : { oldPath }), ...(directory ? { directory: true as const } : {}) }
-  })
+  return {
+    scope: scope as StagingFilesScope,
+    files: entries.map(file => {
+      if (!isRecord(file) || typeof file.path !== 'string') {
+        throw badRequest('Each file names a repository-relative path.')
+      }
+      const directory = file.path.endsWith('/')
+      const path = validateRelPath(directory ? file.path.slice(0, -1) : file.path)
+      if (path === undefined || (directory && scope !== 'unstaged')) {
+        throw badRequest('Each file names a repository-relative path; only staging names an untracked directory.')
+      }
+      const oldPath = validateRelPath(file.oldPath)
+      if (file.oldPath != null && (oldPath === undefined || oldPath === path || directory)) {
+        throw badRequest('oldPath must name a different repository-relative file.')
+      }
+      if (seen.has(path)) throw badRequest('Each file appears once.')
+      seen.add(path)
+      return { path, ...(oldPath === undefined ? {} : { oldPath }), ...(directory ? { directory: true as const } : {}) }
+    }),
+  }
 }
 
 /**
@@ -321,11 +303,6 @@ function isRefName(value: unknown): value is string {
 export function createHandlers(ctx: HandlersContext, {
   backends = createBackends(ctx), turnTracker = ctx?.turnTracker, watchHub = createWatchHub(ctx), signal: lifetime,
 }: CreateHandlersOptions = {}): VcsRouteHandlers {
-  /** Resolve the optional Host per-turn change recorder service. */
-  function workspaceChanges() {
-    return workspaceChangesService(ctx)
-  }
-
   /**
    * Resolve the session a request addresses to its working directory.
    * The client sends a session identity rather than a path, so the browser
@@ -337,7 +314,7 @@ export function createHandlers(ctx: HandlersContext, {
   async function requireSession(query: URLSearchParams): Promise<RequestSession> {
     const sessionId = query.get('sessionId')
     if (sessionId === null || sessionId === '') throw badRequest('sessionId is required.')
-    const session = ctx.sessions.get(sessionIdOf(sessionId))
+    const session = ctx.sessions.get(sessionId as SessionId)
     if (session === undefined) {
       throw new VcsError('no-session', 'This session is no longer available.')
     }
@@ -455,7 +432,7 @@ export function createHandlers(ctx: HandlersContext, {
         }
       } catch (error) {
         if (signal?.aborted || isAbortError(error)) throw error
-        if (failureCode(error) === 'output-too-large') worktreesTruncated = true
+        if (errorCode(error) === 'output-too-large') worktreesTruncated = true
       }
       repositories.push({ ...entry, worktrees })
     }
@@ -505,7 +482,7 @@ export function createHandlers(ctx: HandlersContext, {
         return { repo, page: await backend.activity(match.path, { until, limit, heads }, signal) }
       } catch (error) {
         if (signal.aborted || isAbortError(error)) throw error
-        if (!(error instanceof VcsError)) warn(error instanceof Error ? error.message : String(error))
+        if (!(error instanceof VcsError)) warn(errorMessage(error))
         return { repo, error: { code: error instanceof VcsError ? error.code : 'internal' } }
       }
     })
@@ -614,7 +591,7 @@ export function createHandlers(ctx: HandlersContext, {
       } catch (error) {
         if (signal.aborted) throw error
         const code = error instanceof VcsError ? error.code : 'internal'
-        if (!(error instanceof VcsError)) warn(error instanceof Error ? error.message : String(error))
+        if (!(error instanceof VcsError)) warn(errorMessage(error))
         return { type: 'error', path, vcs, registered, error: { code, message: error instanceof VcsError ? error.message : 'The repository could not be read.' } }
       }
     }
@@ -634,7 +611,7 @@ export function createHandlers(ctx: HandlersContext, {
           if (!signal.aborted) controller.close()
         }, error => {
           if (signal.aborted) return
-          warn(error instanceof Error ? error.message : String(error))
+          warn(errorMessage(error))
           send({ type: 'done', failed: true })
           controller.close()
         })
@@ -725,7 +702,7 @@ export function createHandlers(ctx: HandlersContext, {
     const answer = await repo.backend.diff(repo.root, {
       scope,
       path: rel,
-      oldPath,
+      oldPath: oldPath ?? undefined,
       rev: query.get('rev'),
       readOnly: repo.preview,
     }, request.signal)
@@ -1079,19 +1056,10 @@ export function createHandlers(ctx: HandlersContext, {
     let fastForward = false
     if (action === 'checkout-remote') {
       if (!isRefName(body.local)) throw badRequest('local must name the new local branch.')
-      if (body.fastForward !== undefined && typeof body.fastForward !== 'boolean') {
-        throw badRequest('fastForward must be a boolean.')
-      }
       local = body.local
-      fastForward = body.fastForward === true
+      fastForward = optionalBoolean(body, 'fastForward')
     }
-    let force = false
-    if (action === 'delete') {
-      if (body.force !== undefined && typeof body.force !== 'boolean') {
-        throw badRequest('force must be a boolean.')
-      }
-      force = body.force === true
-    }
+    const force = action === 'delete' ? optionalBoolean(body, 'force') : false
 
     await backend.require(request.signal)
     const runBranchOp = backend.branchOp
@@ -1171,13 +1139,7 @@ export function createHandlers(ctx: HandlersContext, {
       }
       message = body.message
     }
-    let checkout = false
-    if (action === 'branch') {
-      if (body.checkout !== undefined && typeof body.checkout !== 'boolean') {
-        throw badRequest('checkout must be a boolean.')
-      }
-      checkout = body.checkout === true
-    }
+    const checkout = action === 'branch' ? optionalBoolean(body, 'checkout') : false
     let mode: string | undefined
     if (action === 'reset') {
       if (typeof body.mode !== 'string' || !RESET_MODES.has(body.mode)) {
@@ -1350,9 +1312,9 @@ export function createHandlers(ctx: HandlersContext, {
     const runStage = backend.stage
     const { scope, fingerprint, lines } = body
     if (body.files !== undefined) {
-      const files = readStagingFiles(body)
+      const target = readStagingFiles(body)
       await backend.require(request.signal)
-      return runWrite(repo, request, () => runStage.call(backend, repo.root, { scope, files }, request.signal))
+      return runWrite(repo, request, () => runStage.call(backend, repo.root, target, request.signal))
     }
     if (typeof scope !== 'string' || !STAGING_SCOPES.has(scope)) throw badRequest('scope is staged, unstaged, or untracked.')
     const path = validateRelPath(body.path)
@@ -1369,8 +1331,15 @@ export function createHandlers(ctx: HandlersContext, {
       || !lines.every(isLineAddress))) {
       throw badRequest('lines must contain changed line addresses with non-negative hunk and line indexes.')
     }
+    const target = {
+      scope: scope as StagingScope,
+      path,
+      oldPath,
+      fingerprint: fingerprint as string | undefined,
+      lines: lines as StagedLineAddress[] | undefined,
+    }
     await backend.require(request.signal)
-    return runWrite(repo, request, () => runStage.call(backend, repo.root, { scope, path, oldPath, fingerprint, lines }, request.signal))
+    return runWrite(repo, request, () => runStage.call(backend, repo.root, target, request.signal))
   }
 
   /** Handle `POST /api/vcs.stage-history`. */
@@ -1410,7 +1379,7 @@ export function createHandlers(ctx: HandlersContext, {
     }
 
     const recordedHead = await turnTracker?.read?.(sessionId, turnNumber, request.signal)
-    const recordedChanges = seq === undefined ? undefined : workspaceChanges()?.summary(sessionId, seq)
+    const recordedChanges = seq === undefined ? undefined : workspaceChangesService(ctx)?.summary(sessionId, seq)
     if (recordedChanges !== undefined && recordedChanges !== null) {
       if (typeof recordedChanges !== 'object') {
         throw new VcsError('internal', 'The turn summary could not be read.')
@@ -1435,7 +1404,7 @@ export function createHandlers(ctx: HandlersContext, {
         graphs = await recommendTurnRepositories(ctx, listing.cwd, recordedChanges.files, listing.repositories, request.signal)
       } catch (error) {
         if (request.signal.aborted || isAbortError(error)) throw error
-        warn(`turn graph attribution: ${failureCode(error) ?? 'internal'}`)
+        warn(`turn graph attribution: ${errorCode(error) ?? 'internal'}`)
       }
     }
     const head = graphs.length === 0 || (graphs.length === 1 && graphs[0].path === recordedHead?.root)
@@ -1475,45 +1444,19 @@ export function createHandlers(ctx: HandlersContext, {
           if (error.detail !== undefined) warn(`${error.code}: ${error.detail}`)
           return errorResponse(error)
         }
-        warn(error instanceof Error ? error.message : String(error))
+        warn(errorMessage(error))
         return errorResponse(error)
       }
     }
   }
 
-  return {
-    repositories: wrap(repositories),
-    repositoryConfig: wrap(repositoryConfig),
-    repositoryPreview: wrap(repositoryPreview),
-    repositoryScan: wrap(repositoryScan),
-    saveRepositoryConfig: wrap(saveRepositoryConfig),
-    overview: wrap(overview),
-    activity: wrap(activity),
-    watch: wrap(watch),
-    status: wrap(status),
-    untracked: wrap(untracked),
-    diff: wrap(diff),
-    log: wrap(log),
-    commit: wrap(commit),
-    stash: wrap(stash),
-    stashCheck: wrap(stashCheck),
-    stashOp: wrap(stashOp),
-    turn: wrap(turn),
-    fetch: wrap(fetch, false),
-    sync: wrap(sync),
-    branches: wrap(branches),
-    remotes: wrap(remotes),
-    switchBranch: wrap(switchBranch),
-    branchOp: wrap(branchOp),
-    tagOp: wrap(tagOp),
-    commitOp: wrap(commitOp),
-    worktreeOp: wrap(worktreeOp),
-    stage: wrap(stage),
-    stageHistory: wrap(stageHistory),
+  const raw: VcsRouteHandlers = {
+    repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
+    overview, activity, watch, status, untracked, diff, log, commit, stash, stashCheck, stashOp,
+    turn, fetch, sync, branches, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
+    stage, stageHistory,
   }
-}
-
-/** Whether a caught failure is a cancelled read. */
-function isAbortError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
+  return Object.fromEntries(
+    Object.entries(raw).map(([key, handler]) => [key, wrap(handler, key !== 'fetch')]),
+  ) as unknown as VcsRouteHandlers
 }

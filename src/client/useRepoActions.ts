@@ -15,8 +15,9 @@ import type { MutableRefObject, RefObject } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 import {
-  failureOf, type Api, type CommitNode, type FetchAnswer, type RepositoryCapabilities, type StageRequest, type StatusData,
-  type SyncAnswer, type WorktreeCreateRequest, type WorktreeInfo, type WorktreeRemovalAction, type WorktreeRequest,
+  failureOf, type Api, type BranchOpTarget, type CommitNode, type CommitOpTarget, type FetchAnswer,
+  type RepositoryCapabilities, type StageRequest, type StatusData, type SyncAnswer, type TagOpTarget,
+  type WorktreeCreateRequest, type WorktreeInfo, type WorktreeRemovalAction, type WorktreeRequest,
 } from './api.js'
 import { worktreeActionReason } from './worktrees.js'
 import { branchActions, remoteBranchActions, type BranchMenuAction, type BranchOpAction } from './branch.js'
@@ -233,28 +234,16 @@ export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBa
 )
 
 /** The extra fields one branch action takes. */
-export interface BranchActionOptions {
-  name?: string
-  local?: string
-  force?: boolean
-  fastForward?: boolean
-}
+export type BranchActionOptions = Omit<BranchOpTarget, 'branch'>
 
 /** The extra fields one tag action takes. */
-export interface TagActionOptions {
-  remote?: string
-}
+export type TagActionOptions = Omit<TagOpTarget, 'tag'>
 
 /** The extra fields one commit action takes. */
-export interface CommitActionOptions {
-  name?: string
-  message?: string
-  checkout?: boolean
-  mode?: string
-}
+export type CommitActionOptions = Omit<CommitOpTarget, 'sha'>
 
 /** What one confirmation dialog reports on submit. */
-export interface DialogConfirmValues extends BranchActionOptions, CommitActionOptions, TagActionOptions {}
+export type DialogConfirmValues = BranchActionOptions & CommitActionOptions & TagActionOptions
 
 /** The reading position a line-stage write should return to. */
 export interface StageWriteMeta {
@@ -328,16 +317,9 @@ export interface RepoActions {
   dialogError: ReturnType<typeof failureOf> | null
   tagRemotes: TagRemotesState
   inFlight: ReadonlyMap<string, RepoWrite>
+  activeWrite: RepoWrite | null
   repoBusy: boolean
   dialogWriting: boolean
-  syncing: boolean
-  syncBusy: string | null
-  staging: boolean
-  switching: boolean
-  branchBusy: string | null
-  tagBusy: string | null
-  commitBusy: string | null
-  worktreeBusy: boolean
   openWorktreeCreate: (restore: () => void) => void
   openWorktreeActions: (tree: WorktreeInfo, sessionPath: string | null | undefined, point: MenuPoint, restore: () => void) => void
   confirmWorktree: (request?: WorktreeCreateRequest) => void
@@ -562,29 +544,38 @@ export function useRepoActions({
     })
   }, [api, locale, refresh, runRepoWrite, sessionId, sessionRef, setNotice, t])
 
+  /** Run one sequential batch action under the overview's shared single-flight batch guard. */
+  const runBatchAction = useCallback(async (
+    action: BatchSyncAction,
+    repos: readonly string[],
+    execute: (targets: string[]) => Promise<BatchSyncResult>,
+  ): Promise<void> => {
+    if (sessionRef.current !== sessionId || batchRunning.current || repos.length === 0) return
+    batchRunning.current = true
+    batchActionRef.current = action
+    setBatch({ sessionId, action, result: null })
+    let result: BatchSyncResult | null = null
+    try {
+      // A repository already writing when the user clicks stays skipped even if its turn comes later.
+      result = await execute(repos.filter(repo => !inFlightRef.current.has(repo)))
+    } finally {
+      batchRunning.current = false
+      batchActionRef.current = null
+      setBatch(result === null ? null : { sessionId, action, result })
+    }
+  }, [sessionId, sessionRef])
+
   /** Run the overview's batch independently of the overview's mount or selection. */
   const syncRepositories = useCallback(async (
     repos: readonly string[],
     total: number,
     mode: SyncMode = 'sync',
-  ): Promise<void> => {
-    if (sessionRef.current !== sessionId || batchRunning.current || repos.length === 0) return
-    batchRunning.current = true
-    batchActionRef.current = mode
-    setBatch({ sessionId, action: mode, result: null })
-    let result: BatchSyncResult | null = null
-    try {
-      // A repository already writing when the user clicks stays skipped even if its turn comes later.
-      const targets = repos.filter(repo => !inFlightRef.current.has(repo))
-      result = await runBatchSync(targets, total, repo => syncRepository(repo, mode, true))
-      // One reread settles the whole batch, without clearing the per-repository outcomes.
-      if (sessionRef.current === sessionId && result.skipped < total) refresh('sync', stateRef.current.repo, true)
-    } finally {
-      batchRunning.current = false
-      batchActionRef.current = null
-      setBatch(result === null ? null : { sessionId, action: mode, result })
-    }
-  }, [refresh, sessionId, sessionRef, stateRef, syncRepository])
+  ): Promise<void> => runBatchAction(mode, repos, async targets => {
+    const result = await runBatchSync(targets, total, repo => syncRepository(repo, mode, true))
+    // One reread settles the whole batch, without clearing the per-repository outcomes.
+    if (sessionRef.current === sessionId && result.skipped < total) refresh('sync', stateRef.current.repo, true)
+    return result
+  }), [refresh, runBatchAction, sessionId, sessionRef, stateRef, syncRepository])
 
   /** Sync the chosen repository's branch from the header. */
   const sync = useCallback(async (): Promise<void> => {
@@ -618,21 +609,9 @@ export function useRepoActions({
   }, [api, onFetched, runRepoWrite, sessionId, sessionRef, setNotice, t])
 
   /** Fetch remotes sequentially across eligible overview repositories. */
-  const fetchRepositories = useCallback(async (repos: readonly string[], total: number): Promise<void> => {
-    if (sessionRef.current !== sessionId || batchRunning.current || repos.length === 0) return
-    batchRunning.current = true
-    batchActionRef.current = 'fetch'
-    setBatch({ sessionId, action: 'fetch', result: null })
-    let result: BatchSyncResult | null = null
-    try {
-      const targets = repos.filter(repo => !inFlightRef.current.has(repo))
-      result = await runBatchFetch(targets, total, repo => fetchRepository(repo))
-    } finally {
-      batchRunning.current = false
-      batchActionRef.current = null
-      setBatch(result === null ? null : { sessionId, action: 'fetch', result })
-    }
-  }, [fetchRepository, sessionId, sessionRef])
+  const fetchRepositories = useCallback(async (repos: readonly string[], total: number): Promise<void> => (
+    runBatchAction('fetch', repos, targets => runBatchFetch(targets, total, repo => fetchRepository(repo)))
+  ), [fetchRepository, runBatchAction])
 
   /** Open the context menu for one Sync button (repository or All repositories). */
   const openSyncActions = useCallback((
@@ -859,82 +838,100 @@ export function useRepoActions({
     else menuReturnRef.current = null
   }, [restoreFocus])
 
-  /** Execute one branch action (`rename`, `delete`, `merge`, `rebase`, `push`, or remote actions). */
-  const runBranchAction = useCallback(async (action: BranchOpAction, branch: string, options: BranchActionOptions = {}): Promise<void> => {
+  /** Run one dialog-backed branch, tag, or commit write under the single-flight lock. */
+  const runDialogWrite = useCallback(async <T,>(
+    allowed: boolean,
+    domain: 'branch' | 'tag' | 'commit',
+    action: string,
+    execute: (repo: string) => Promise<T>,
+    onSuccess: (repo: string, value: T, current: boolean) => void,
+    onFailure?: (repo: string, error: ReturnType<typeof failureOf>, current: boolean) => void,
+  ): Promise<void> => {
     const repo = writeRootRef.current
-    if (capabilities?.branchOps !== true || repo === null || inFlightRef.current.has(repo)) return
+    if (!allowed || repo === null || inFlightRef.current.has(repo)) return
     setDialogError(null)
     setNotice(null, repo)
-    const run = await runRepoWrite(repo, 'branch', action, () => api.branchOp(repo, action, { branch, ...options }))
+    const run = await runRepoWrite(repo, domain, action, () => execute(repo))
     if (!run.started || sessionRef.current !== sessionId) return
+    const current = stateRef.current.repo === repo
     if (!run.ok) {
-      if (action === 'push') {
-        refresh('branch', repo)
-        setNotice({ tone: 'error', text: errorMessage(t, run.error) }, repo)
-      } else if (stateRef.current.repo === repo) setDialogError(run.error)
+      if (onFailure !== undefined) onFailure(repo, run.error, current)
+      else if (current) setDialogError(run.error)
       return
     }
-    const current = stateRef.current.repo === repo
-    if (current) {
-      setDialog(null)
-      setDialogError(null)
-      clearBranches()
-      if (
-        action === 'checkout-remote'
-        && writeRootRef.current === repo
-        && !(run.value?.result === 'up-to-date' && run.value?.switched === false)
-      ) resetReadingForNewHead()
-    }
-    refresh('branch', repo)
-    setNotice({ tone: 'info', text: branchOpMessage(t, action, branch, run.value) }, repo)
-    if (current && action !== 'push') restoreFocus(false)
-  }, [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runRepoWrite, sessionId, sessionRef, setNotice, stateRef, t])
+    onSuccess(repo, run.value, current)
+  }, [runRepoWrite, sessionId, sessionRef, setNotice, stateRef])
+
+  /** Execute one branch action (`rename`, `delete`, `merge`, `rebase`, `push`, or remote actions). */
+  const runBranchAction = useCallback(async (action: BranchOpAction, branch: string, options: BranchActionOptions = {}): Promise<void> => (
+    runDialogWrite(
+      capabilities?.branchOps === true,
+      'branch',
+      action,
+      repo => api.branchOp(repo, action, { branch, ...options }),
+      (repo, value, current) => {
+        if (current) {
+          setDialog(null)
+          setDialogError(null)
+          clearBranches()
+          if (
+            action === 'checkout-remote'
+            && writeRootRef.current === repo
+            && !(value?.result === 'up-to-date' && value?.switched === false)
+          ) resetReadingForNewHead()
+        }
+        refresh('branch', repo)
+        setNotice({ tone: 'info', text: branchOpMessage(t, action, branch, value) }, repo)
+        if (current && action !== 'push') restoreFocus(false)
+      },
+      action === 'push' ? (repo, error) => {
+        refresh('branch', repo)
+        setNotice({ tone: 'error', text: errorMessage(t, error) }, repo)
+      } : undefined,
+    )
+  ), [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runDialogWrite, setNotice, t])
 
   /** Execute one tag action (`delete` or `push`). */
-  const runTagAction = useCallback(async (action: TagAction, tag: string, options: TagActionOptions = {}): Promise<void> => {
-    const repo = writeRootRef.current
-    if (capabilities?.tagOps !== true || repo === null || inFlightRef.current.has(repo)) return
-    setDialogError(null)
-    setNotice(null, repo)
-    const run = await runRepoWrite(repo, 'tag', action, () => api.tagOp(repo, action, { tag, ...options }))
-    if (!run.started || sessionRef.current !== sessionId || stateRef.current.repo !== repo) return
-    if (!run.ok) {
-      setDialogError(run.error)
-      return
-    }
-    setDialog(null)
-    setDialogError(null)
-    setTagRemotes(idleRemotes())
-    refresh('tag', repo)
-    setNotice({ tone: 'info', text: tagOpMessage(t, action, tag, run.value) }, repo)
-    restoreFocus(false)
-  }, [api, capabilities, refresh, restoreFocus, runRepoWrite, sessionId, sessionRef, setNotice, stateRef, t])
+  const runTagAction = useCallback(async (action: TagAction, tag: string, options: TagActionOptions = {}): Promise<void> => (
+    runDialogWrite(
+      capabilities?.tagOps === true,
+      'tag',
+      action,
+      repo => api.tagOp(repo, action, { tag, ...options }),
+      (repo, value, current) => {
+        if (!current) return
+        setDialog(null)
+        setDialogError(null)
+        setTagRemotes(idleRemotes())
+        refresh('tag', repo)
+        setNotice({ tone: 'info', text: tagOpMessage(t, action, tag, value) }, repo)
+        restoreFocus(false)
+      },
+    )
+  ), [api, capabilities, refresh, restoreFocus, runDialogWrite, setNotice, t])
 
   /** Execute one commit action (`tag`, `branch`, `checkout`, `cherry-pick`, `revert`, `drop`, `merge`, `rebase`, `reset`). */
-  const runCommitAction = useCallback(async (action: CommitDialogKind, target: { sha: string }, values: CommitActionOptions = {}): Promise<void> => {
-    const repo = writeRootRef.current
-    if (capabilities?.commitOps !== true || repo === null || inFlightRef.current.has(repo)) return
-    setDialogError(null)
-    setNotice(null, repo)
-    const run = await runRepoWrite(repo, 'commit', action, () => api.commitOp(repo, action, { sha: target.sha, ...values }))
-    if (!run.started || sessionRef.current !== sessionId) return
-    const current = stateRef.current.repo === repo
-    if (!run.ok) {
-      if (current) setDialogError(run.error)
-      return
-    }
-    if (current) {
-      setDialog(null)
-      setDialogError(null)
-      clearBranches()
-      if (writeRootRef.current === repo && (
-        action === 'checkout' || (action === 'reset' && values.mode === 'hard') || (action === 'branch' && values.checkout === true)
-      )) resetReadingForNewHead()
-    }
-    refresh('commit', repo)
-    setNotice({ tone: 'info', text: commitOpMessage(t, action, target, run.value) }, repo)
-    if (current) restoreFocus(false)
-  }, [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runRepoWrite, sessionId, sessionRef, setNotice, stateRef, t])
+  const runCommitAction = useCallback(async (action: CommitDialogKind, target: { sha: string }, values: CommitActionOptions = {}): Promise<void> => (
+    runDialogWrite(
+      capabilities?.commitOps === true,
+      'commit',
+      action,
+      repo => api.commitOp(repo, action, { sha: target.sha, ...values }),
+      (repo, value, current) => {
+        if (current) {
+          setDialog(null)
+          setDialogError(null)
+          clearBranches()
+          if (writeRootRef.current === repo && (
+            action === 'checkout' || (action === 'reset' && values.mode === 'hard') || (action === 'branch' && values.checkout === true)
+          )) resetReadingForNewHead()
+        }
+        refresh('commit', repo)
+        setNotice({ tone: 'info', text: commitOpMessage(t, action, target, value) }, repo)
+        if (current) restoreFocus(false)
+      },
+    )
+  ), [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runDialogWrite, setNotice, t])
 
   /** Run any index action under the same guard and refresh both staging groups. */
   const runStageWrite = useCallback(async (
@@ -1203,16 +1200,9 @@ export function useRepoActions({
     dialogError,
     tagRemotes,
     inFlight,
+    activeWrite,
     repoBusy,
     dialogWriting,
-    syncing: activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch',
-    syncBusy: activeWrite?.domain === 'sync' ? activeWrite.action : activeWrite?.domain === 'fetch' ? 'fetch' : null,
-    staging: activeWrite?.domain === 'stage',
-    switching: activeWrite?.domain === 'switch',
-    branchBusy: activeWrite?.domain === 'branch' ? activeWrite.action : null,
-    tagBusy: activeWrite?.domain === 'tag' ? activeWrite.action : null,
-    commitBusy: activeWrite?.domain === 'commit' ? activeWrite.action : null,
-    worktreeBusy: activeWrite?.domain === 'worktree',
     openWorktreeCreate,
     openWorktreeActions,
     confirmWorktree,

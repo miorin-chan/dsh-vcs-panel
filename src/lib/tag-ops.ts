@@ -14,8 +14,6 @@ import { VcsError } from './errors.js'
 import { listGitRemotes, redactDetail, runPorcelainPush } from './git-utils.js'
 import { refExists, validateRefFormat } from './ref-utils.js'
 
-export { listGitRemotes, REMOTE_MAX } from './git-utils.js'
-
 /** One validated tag action: deleting one tag, or pushing one to a remote. */
 export type GitTagRequest =
   | { action: 'delete'; tag: string }
@@ -38,20 +36,8 @@ async function requireGitTag(git: GitRunner, root: string, tag: string, signal: 
   }
 }
 
-/**
- * Delete one local tag. A tag on a remote is untouched.
- * @param git - command runner.
- * @param root - repository root.
- * @param tag - an existing tag, checked here.
- * @param signal - cancellation.
- * @returns the deleted tag.
- */
-export async function deleteGitTag(
-  git: GitRunner,
-  root: string,
-  tag: string,
-  signal: AbortSignal,
-): Promise<{ tag: string }> {
+/** Delete one local tag. A tag on a remote is untouched. */
+async function deleteGitTag(git: GitRunner, root: string, tag: string, signal: AbortSignal): Promise<{ tag: string }> {
   await requireGitTag(git, root, tag, signal)
   const result = await git.run(['tag', '--delete', tag], { cwd: root, signal })
   if (result.exitCode !== 0) {
@@ -60,21 +46,9 @@ export async function deleteGitTag(
   return { tag }
 }
 
-/**
- * Push one local tag to a remote, without force.
- * @param git - command runner.
- * @param root - repository root.
- * @param tag - an existing tag, checked here.
- * @param remote - one of the repository's remotes, checked here.
- * @param signal - cancellation.
- * @returns where it went.
- */
-export async function pushGitTag(
-  git: GitRunner,
-  root: string,
-  tag: string,
-  remote: string,
-  signal: AbortSignal,
+/** Push one local tag to a remote, without force. */
+async function pushGitTag(
+  git: GitRunner, root: string, tag: string, remote: string, signal: AbortSignal,
 ): Promise<{ tag: string; remote: string; pushed: boolean }> {
   const [, listed] = await Promise.all([
     requireGitTag(git, root, tag, signal),

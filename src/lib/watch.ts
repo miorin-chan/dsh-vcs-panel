@@ -4,13 +4,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 
 import { canonicalDirectory } from './contain.js'
-import { VcsError } from './errors.js'
+import { errorMessage, VcsError } from './errors.js'
 import { isPathWithin, sameRepoPath } from './paths.js'
 import { resolveSessionRepository } from './repositories.js'
 import type { ReadFlight } from './read-flight.js'
 import { createReadFlight } from './read-flight.js'
 import type { WorkspaceChangeSummary } from './turns.js'
-import { workspaceChangesService } from './turns.js'
+import { isTurnNumber, MUTATION_TOOLS, workspaceChangesService } from './turns.js'
 import type { VcsStatus } from './vcs/index.js'
 import type { FileWatches } from './watch-files.js'
 import { createFileWatches } from './watch-files.js'
@@ -22,7 +22,6 @@ const TURN_MAX = 16
 const ACTIVITY = 'activity'
 const MUTATION_MAX = 128
 const COALESCE_MS = 100
-const MUTATION_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
 const SESSION_EVENTS = new Set(['tool/call', 'tool/result', 'workspace/changes', 'turn/end'])
 const encoder = new TextEncoder()
 
@@ -166,14 +165,6 @@ function sse(event: string, body: unknown): Uint8Array {
   return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(body)}\n\n`)
 }
 
-/** A caught failure's message, for the Host log. */
-function failureMessage(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
-    return error.message
-  }
-  return String(error)
-}
-
 /** Bridge filesystem and Session changes to authenticated, bounded invalidation streams. */
 export function createWatchHub(
   ctx: Context,
@@ -298,7 +289,7 @@ export function createWatchHub(
             turn.snapshots.add(root)
             await streamRepo.backend.snapshot?.(root, state.signal)
           } catch (error) {
-            if (!state.signal.aborted) ctx.logger?.warn?.(`dsh-vcs-panel: changed-turn snapshot: ${failureMessage(error)}`)
+            if (!state.signal.aborted) ctx.logger?.warn?.(`dsh-vcs-panel: changed-turn snapshot: ${errorMessage(error)}`)
           }
           if (state.signal.aborted) return
           for (const target of streams) {
@@ -349,7 +340,7 @@ export function createWatchHub(
     const { type, data, seq } = event as unknown as ObservedEvent
     const turnNumber = data?.turn
     if (!SESSION_EVENTS.has(type ?? '') || typeof session?.id !== 'string' || typeof session.header?.cwd !== 'string'
-      || typeof turnNumber !== 'number' || !Number.isSafeInteger(turnNumber) || turnNumber < 1 || lifetime.signal.aborted) return
+      || !isTurnNumber(turnNumber) || lifetime.signal.aborted) return
     if (type === 'tool/call' && (!MUTATION_TOOLS.has(data?.name ?? '') || data?.callId === undefined)) return
     if (type === 'tool/result' && !sessions.has(session.id)) return
 
