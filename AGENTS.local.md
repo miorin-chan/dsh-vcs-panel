@@ -25,7 +25,10 @@
 - `tsconfig.json`、[scripts/build.mts](scripts/build.mts) 和 [scripts/sync-types.mts](scripts/sync-types.mts)
   源自工作区 `tools/dsh-plugin-ts/` 模板，构建关系见[实现契约](IMPLEMENTATION.md#构建与类型)。
 - 类型只以 `import type` 使用，DSH 服务声明集中在 [src/dsh.d.ts](src/dsh.d.ts)；
-  产物里没有 `@deepseek-ai/*` 的运行时 import。
+  客户端半唯一的运行时 `@deepseek-ai/*` 复用是通过 [src/client/primitives.ts](src/client/primitives.ts)
+  以 `try/catch` 可选读取宿主模块表提供的 `@deepseek-ai/dsh-client-ui-primitives`（`Button`、`Input`、
+  `SegmentedControl`、`Checkbox`、`StateDot`、`languageForPath`、`useCodeHighlighter` 与搜索图标），
+  缺失时自动退回到沿用 `--dsw-*` token 的本地实现；宿主半与其余 `@deepseek-ai/*` 包均不产生运行时 import。
 
 ## 语言与术语
 

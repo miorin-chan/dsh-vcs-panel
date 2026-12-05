@@ -1886,11 +1886,11 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
     await withGitPanel([alpha, beta], { panelState: { tileOrder } }, async ({ harness, body, columns, persisted }) => {
       const directory = [tileAlpha, tileBeta]
       const attention = [...directory].reverse()
-      const orderButtons = body.querySelector('.vcs-tile-order').children
+      const orderButtons = body.querySelector('.vcs-tile-order').querySelectorAll('[role="tab"]')
       assert.deepEqual(orderButtons.map(textOf), ['tile.orderAttention', 'tile.orderDirectory'])
       assert.deepEqual(columns(), tileOrder === 'directory' ? directory : attention)
       assert.equal(persisted().tileOrder, tileOrder ?? 'attention')
-      assert.deepEqual(orderButtons.map(button => button.attributes.get('aria-pressed')), tileOrder === 'directory'
+      assert.deepEqual(orderButtons.map(button => button.attributes.get('aria-selected')), tileOrder === 'directory'
         ? ['false', 'true'] : ['true', 'false'])
       harness.mouseClick(orderButtons[tileOrder === 'directory' ? 0 : 1])
       assert.deepEqual(columns(), tileOrder === 'directory' ? attention : directory)
@@ -5129,7 +5129,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     harness.keyClick(button('repositoryConfig.discardReload'))
     await harness.settle()
     assert.doesNotMatch(textOf(dialog()), /deep\/path/u)
-    change('kind', 'repository')
+    harness.mouseClick(q('[id="vcs-repository-config-kind-repository"]'))
     change('path', 'deep/path')
     await harness.settle()
     harness.keyClick(button('repositoryConfig.preview'))

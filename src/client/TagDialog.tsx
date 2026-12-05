@@ -15,6 +15,7 @@ import type { ApiFailure } from './api.js'
 import type { DialogConfirmValues, TagDialogRequest, TagRemotesState } from './useRepoActions.js'
 import { Dialog, DialogSelect } from './Dialog.jsx'
 import { errorMessage, formatPlural } from './format.js'
+import { StateDot } from './primitives.js'
 
 /** Dialog, remote-list, and action state for one tag action. */
 export interface TagDialogProps {
@@ -97,7 +98,9 @@ export function TagDialog({ request, error, busy, blocked = false, remotes, onCa
           >
             {remotes.list.map(name => <option key={name} value={name}>{name}</option>)}
           </DialogSelect>
-          {loading ? <p className="vcs-dialog-busy" role="status">{t('tag.remotesLoading')}</p> : null}
+          {loading ? (
+            <p className="vcs-dialog-busy" role="status"><StateDot state="ongoing" size={12} />{t('tag.remotesLoading')}</p>
+          ) : null}
           {failed ? <p className="vcs-dialog-error" role="alert">{errorMessage(t, remotes.error)}</p> : null}
           {empty ? <p className="vcs-dialog-warning" role="alert">{t('tag.noRemotes')}</p> : null}
           {remotes.truncated ? <p className="vcs-dialog-busy">{formatPlural(t, 'tag.remotesTruncated', remotes.list.length, locale)}</p> : null}

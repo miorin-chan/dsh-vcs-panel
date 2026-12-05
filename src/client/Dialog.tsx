@@ -8,13 +8,14 @@
  * and form semantics those dialogs share.
  */
 
-import { useEffect, useRef } from 'react'
+import { forwardRef, useEffect, useRef } from 'react'
 import type { InputHTMLAttributes, KeyboardEvent, PointerEvent, ReactNode, Ref, SelectHTMLAttributes } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 import type { ApiFailure } from './api.js'
 import { errorMessage } from './format.js'
-import { Chevron } from './ui.jsx'
+import { Input, StateDot } from './primitives.js'
+import { Button, Chevron } from './ui.jsx'
 
 /** Elements a Tab press may land on inside the dialog. */
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -108,29 +109,36 @@ export function Dialog({
             {error !== null && error !== undefined ? (
               <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p>
             ) : null}
-            {busy && busyLabel !== undefined ? <p className="vcs-dialog-busy" role="status">{busyLabel}</p> : null}
+            {busy && busyLabel !== undefined ? (
+              <p className="vcs-dialog-busy" role="status">
+                <StateDot state="ongoing" size={12} />
+                {busyLabel}
+              </p>
+            ) : null}
             {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
             <div className="vcs-dialog-actions">
               {extraAction}
-              <button
+              <Button
                 ref={cancelRef}
-                type="button"
-                className="vcs-button"
+                variant="outline"
+                size="sm"
                 data-autofocus={cancelAutofocus ? '' : undefined}
                 disabled={cancelAriaDisabled ? undefined : busy}
                 aria-disabled={cancelAriaDisabled && busy ? true : undefined}
                 onClick={cancelAriaDisabled ? () => { if (!busy) onCancel() } : onCancel}
               >
                 {t('branch.cancel')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
-                className={danger ? 'vcs-button vcs-button-danger' : 'vcs-button'}
+                variant={danger ? 'outline' : 'primary'}
+                size="sm"
+                className={danger ? 'vcs-button-danger' : undefined}
                 aria-disabled={!canSubmit || undefined}
                 aria-busy={busy || undefined}
               >
                 {confirmLabel}
-              </button>
+              </Button>
             </div>
           </>
         ) : null}
@@ -141,23 +149,25 @@ export function Dialog({
 
 /** Styled select control with its trailing chevron inside a dialog. */
 export function DialogSelect({
-  selectRef, children, ...props
+  selectRef, className = '', children, ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & { selectRef?: Ref<HTMLSelectElement> }) {
   return (
     <span className="vcs-dialog-select">
-      <select ref={selectRef} className="vcs-dialog-input" {...props}>{children}</select>
+      <select ref={selectRef} className={className ? `vcs-dialog-input ${className}` : 'vcs-dialog-input'} {...props}>{children}</select>
       <span className="vcs-dialog-select-caret" aria-hidden="true"><Chevron open /></span>
     </span>
   )
 }
 
-/** Styled single-line identifier input inside a dialog. */
-export function DialogTextInput({
-  autoFocusTarget = false, ...props
-}: InputHTMLAttributes<HTMLInputElement> & { autoFocusTarget?: boolean }) {
+/** Styled single-line identifier input inside a dialog, backed by DSH's `Input` primitive. */
+export const DialogTextInput = forwardRef<
+  HTMLInputElement,
+  InputHTMLAttributes<HTMLInputElement> & { autoFocusTarget?: boolean }
+>(function DialogTextInput({ autoFocusTarget = false, className = '', ...props }, ref) {
   return (
-    <input
-      className="vcs-dialog-input"
+    <Input
+      ref={ref}
+      className={className ? `vcs-dialog-input-wrap ${className}` : 'vcs-dialog-input-wrap'}
       type="text"
       spellCheck={false}
       autoComplete="off"
@@ -166,4 +176,4 @@ export function DialogTextInput({
       {...props}
     />
   )
-}
+})

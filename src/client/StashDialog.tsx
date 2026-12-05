@@ -9,8 +9,9 @@ import { failureOf } from './api.js'
 import { validNewBranchName } from './branch.js'
 import { Dialog, DialogTextInput } from './Dialog.jsx'
 import { formatPlural, shortSha } from './format.js'
+import { Checkbox } from './primitives.js'
 import { STASH_BLOCK_COPY, stashCheckView } from './stash.js'
-import { CheckIcon, LineStat, RefBadge } from './ui.jsx'
+import { Button, CheckIcon, LineStat, RefBadge } from './ui.jsx'
 import type { StashDialogRequest } from './useRepoActions.js'
 
 const COPY = {
@@ -137,7 +138,7 @@ export function StashDialog({
       busyLabel={t('stash.working')}
       t={t}
       extraAction={kind === 'apply' && view.offerBranch
-        ? <button type="button" className="vcs-button" disabled={busy} onClick={onBranch}>{t('stash.branch')}</button>
+        ? <Button variant="outline" size="sm" disabled={busy} onClick={onBranch}>{t('stash.branch')}</Button>
         : null}
       cancelAutofocus={kind === 'apply' || kind === 'drop'}
       canSubmit={canConfirm}
@@ -155,14 +156,17 @@ export function StashDialog({
             <LineStat added={added} deleted={request.summary.deleted} locale={locale} />
           </p>
           <label className="vcs-dialog-label" htmlFor="vcs-stash-message">{t('stash.message')}</label>
-          <input id="vcs-stash-message" className="vcs-dialog-input" type="text" value={message} maxLength={STASH_MESSAGE_MAX}
-            placeholder={t('stash.messagePlaceholder')} autoComplete="off" data-autofocus="" disabled={busy}
+          <DialogTextInput id="vcs-stash-message" value={message} maxLength={STASH_MESSAGE_MAX}
+            placeholder={t('stash.messagePlaceholder')} autoFocusTarget disabled={busy}
             onChange={event => { setMessage(event.currentTarget.value) }} />
           {request.summary.untracked > 0 ? (
-            <label className="vcs-dialog-check">
-              <input type="checkbox" checked={includeUntracked} disabled={busy} onChange={event => { setIncludeUntracked(event.currentTarget.checked) }} />
-              <span>{formatPlural(t, 'stash.includeUntracked', request.summary.untracked, locale)}</span>
-            </label>
+            <Checkbox
+              className="vcs-dialog-check"
+              checked={includeUntracked}
+              disabled={busy}
+              label={formatPlural(t, 'stash.includeUntracked', request.summary.untracked, locale)}
+              onChange={setIncludeUntracked}
+            />
           ) : null}
           <p className="vcs-dialog-text">{t('stash.saveBody')}</p>
           {error?.stashBlock === undefined ? null : <CheckResult view={view} t={t} locale={locale} />}
@@ -199,20 +203,25 @@ export function StashDialog({
           {kind === 'apply' ? (
             <>
               {canRestoreIndex ? (
-                <label className="vcs-dialog-check">
-                  <input type="checkbox" checked={restoreIndex} disabled={busy}
-                    onChange={event => {
-                      onClearError()
-                      setPreview(null)
-                      setRestoreIndex(event.currentTarget.checked)
-                    }} />
-                  <span>{t('stash.restoreIndex')}</span>
-                </label>
+                <Checkbox
+                  className="vcs-dialog-check"
+                  checked={restoreIndex}
+                  disabled={busy}
+                  label={t('stash.restoreIndex')}
+                  onChange={next => {
+                    onClearError()
+                    setPreview(null)
+                    setRestoreIndex(next)
+                  }}
+                />
               ) : null}
-              <label className="vcs-dialog-check">
-                <input type="checkbox" checked={dropAfter} disabled={busy} onChange={event => { setDropAfter(event.currentTarget.checked) }} />
-                <span>{t('stash.dropAfter')}</span>
-              </label>
+              <Checkbox
+                className="vcs-dialog-check"
+                checked={dropAfter}
+                disabled={busy}
+                label={t('stash.dropAfter')}
+                onChange={setDropAfter}
+              />
             </>
           ) : null}
         </>

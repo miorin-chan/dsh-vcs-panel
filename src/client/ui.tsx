@@ -1,18 +1,21 @@
 /**
  * Small controls owned by the version control panel.
  *
- * The Host policy forbids external plugins from loading Harness Client
- * packages, so this file keeps the few controls the panel needs (buttons,
- * ref badges, icons) local, styled with theme tokens.
+ * Shared UI atoms (`Button`, `Input`, `SegmentedControl`, `Checkbox`,
+ * `StateDot`, `SearchIcon`) delegate to DSH's runtime
+ * `@deepseek-ai/dsh-client-ui-primitives` via `./primitives.js` with
+ * token-styled local fallbacks; panel-specific badges, sync controls, and
+ * domain icons live here.
  */
 
-import { useEffect, useRef } from 'react'
-import type { ButtonHTMLAttributes, MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, SVGProps } from 'react'
+import { forwardRef, useEffect, useRef } from 'react'
+import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, SVGProps } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { VcsRef } from '../lib/log.js'
 
 import { formatCount } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
+import { Button as PrimitiveButton, type PrimitiveButtonProps } from './primitives.js'
 import { motionAt, PERIOD, REDUCED_PERIOD, segmentEasing, startTurning, stopTurning } from './turning.js'
 import type { Motion } from './turning.js'
 
@@ -50,8 +53,8 @@ export function UntrackedStat({ added = 0, t, locale }: { added?: number | null;
   )
 }
 
-/** A text button; the remaining attributes reach the underlying element. */
-export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>
+/** A text button backed by DSH's `Button` primitive. */
+export type ButtonProps = PrimitiveButtonProps
 
 /** A square icon-only button. */
 export interface IconButtonProps {
@@ -128,21 +131,25 @@ export interface WorkingCopyBadgeProps {
   title: string
 }
 
-/** A text button with an optional leading icon. */
-export function Button({ children, onClick, disabled = false, title, className = '', ...rest }: ButtonProps) {
+/** A text button backed by DSH's `Button` primitive (`outline`/`sm` by default). */
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { children, variant = 'outline', size = 'sm', icon, disabled = false, className = '', ...rest },
+  ref,
+) {
   return (
-    <button
-      type="button"
-      className={`vcs-button ${className}`.trim()}
-      onClick={onClick}
+    <PrimitiveButton
+      ref={ref}
+      variant={variant}
+      size={size}
+      icon={icon}
+      className={className ? `vcs-button ${className}` : 'vcs-button'}
       disabled={disabled}
-      title={title}
       {...rest}
     >
       {children}
-    </button>
+    </PrimitiveButton>
   )
-}
+})
 
 /**
  * A square icon-only button; `label` is its accessible name. A toggle passes

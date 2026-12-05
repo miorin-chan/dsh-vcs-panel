@@ -16,9 +16,10 @@ import { failureOf } from './api.js'
 import type {
   Api, ApiFailure, RepositoryConfigAnswer, RepositoryConfigPath, RepositoryInfo, RepositoryPreviewAnswer, RepositoryScanAnswer, RepositorySource,
 } from './api.js'
-import { Dialog } from './Dialog.jsx'
+import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { errorMessage } from './format.js'
-import { Chevron } from './ui.jsx'
+import { SegmentedControl, StateDot } from './primitives.js'
+import { Button, Chevron } from './ui.jsx'
 
 /** The kind of discovery rule the dialog adds. */
 type RuleKind = 'directory' | 'repository'
@@ -90,11 +91,11 @@ function BackendChoice({ cwd, repository, backends, disabled, onChange, t }: Bac
   return (
     <label className="vcs-repository-backend">
       <span className="vcs-sr-only">{t('repositoryConfig.backend')}</span>
-      <select className="vcs-repository-backend-select" disabled={disabled} value={value}
+      <DialogSelect className="vcs-repository-backend-select" disabled={disabled} value={value}
         aria-label={t('repositoryConfig.backendLabel', { path })} onChange={event => { onChange(path, event.target.value) }}>
         <option value="auto">{t('repositoryConfig.vcsAuto')}</option>
         {available.map(id => <option key={id} value={id}>{labels[id] ?? id}</option>)}
-      </select>
+      </DialogSelect>
     </label>
   )
 }
@@ -118,10 +119,10 @@ function ConfigEntries({ title, entries, disabled, onRemove, t }: ConfigEntriesP
         {entries.map(entry => (
           <li key={entry.path}>
             <div><code>{entry.path}</code>{entry.available ? null : <small className="vcs-repository-unavailable">{t('repositoryConfig.unavailable')}</small>}</div>
-            <button type="button" className="vcs-button vcs-repository-remove" disabled={disabled}
+            <Button variant="ghost" size="sm" className="vcs-repository-remove" disabled={disabled}
               aria-label={t('repositoryConfig.removePath', { path: entry.path })} onClick={() => onRemove(entry.path)}>
               {t('repositoryConfig.remove')}
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -146,11 +147,11 @@ function RepositorySources({ cwd, repositories, backends, disabled, onChange, t 
   const root = cwd?.replaceAll('\\', '/').replace(/\/+$/u, '')
   return (
     <section className="vcs-repository-section vcs-repository-discovered">
-      <button type="button" className="vcs-button vcs-repository-disclosure" aria-expanded={expanded}
+      <Button variant="ghost" size="sm" className="vcs-repository-disclosure" aria-expanded={expanded}
         aria-controls="vcs-repository-sources" onClick={() => setExpanded(value => !value)}>
         <span>{t('repositoryConfig.discovered')} <span className="vcs-repository-count">({repositories.length})</span></span>
         <Chevron open={expanded} />
-      </button>
+      </Button>
       <ul id="vcs-repository-sources" hidden={!expanded}>
         {repositories.map(repository => {
           const path = repository.path.replaceAll('\\', '/')
@@ -420,20 +421,30 @@ export function RepositoryConfigDialog({ api, cwd, repositories, onCancel, onSav
       </h3>
       {cwd ? <p className="vcs-dialog-text vcs-repository-scope" title={cwd}>{t('repositoryConfig.scope', { path: cwd })}</p> : null}
       <div className="vcs-repository-body">
-        {config === null && loadError === null ? <p className="vcs-dialog-busy" role="status">{t('repositoryConfig.loading')}</p> : null}
+        {config === null && loadError === null ? (
+          <p className="vcs-dialog-busy" role="status"><StateDot state="ongoing" size={12} />{t('repositoryConfig.loading')}</p>
+        ) : null}
         {editable ? (
           <section className="vcs-repository-editor">
-            <label className="vcs-dialog-label" htmlFor="vcs-repository-config-kind">{t('repositoryConfig.addRule')}</label>
-            <select id="vcs-repository-config-kind" className="vcs-dialog-input vcs-repository-kind" disabled={!editing} value={kind} onChange={event => {
-              clearPreview()
-              setAddedPath(null)
-              setKind(event.target.value as RuleKind)
-            }}>
-              <option value="directory">{t('repositoryConfig.directory')}</option>
-              <option value="repository">{t('repositoryConfig.repository')}</option>
-            </select>
+            <span className="vcs-dialog-label">{t('repositoryConfig.addRule')}</span>
+            <SegmentedControl
+              id="vcs-repository-config-kind"
+              className="vcs-repository-kind-switch"
+              value={kind}
+              label={t('repositoryConfig.addRule')}
+              disabled={!editing}
+              options={[
+                { value: 'directory', label: t('repositoryConfig.directory') },
+                { value: 'repository', label: t('repositoryConfig.repository') },
+              ]}
+              onChange={next => {
+                clearPreview()
+                setAddedPath(null)
+                setKind(next)
+              }}
+            />
             <label className="vcs-dialog-label" htmlFor="vcs-repository-config-path">{t('repositoryConfig.path')}</label>
-            <input ref={pathRef} id="vcs-repository-config-path" className="vcs-dialog-input" disabled={!editing} value={path}
+            <DialogTextInput ref={pathRef} id="vcs-repository-config-path" className="vcs-repository-path-input" disabled={!editing} value={path}
               aria-describedby={kind === 'directory' ? 'vcs-repository-config-hint' : undefined}
               onChange={event => {
                 clearPreview()
@@ -448,7 +459,7 @@ export function RepositoryConfigDialog({ api, cwd, repositories, onCancel, onSav
               }} />
             {kind === 'directory' ? <p id="vcs-repository-config-hint" className="vcs-repository-hint">{t('repositoryConfig.directoryHint')}</p> : null}
             <div role="status" className="vcs-repository-feedback">
-              {previewing ? t('repositoryConfig.previewing') : null}
+              {previewing ? <><StateDot state="ongoing" size={12} />{t('repositoryConfig.previewing')}</> : null}
               {preview !== null && (preview.repositories.length === 0 ? t('repositoryConfig.noMatches') : (
                 <>{t('repositoryConfig.previewResult')} ({preview.repositories.length})</>
               ))}
@@ -456,12 +467,12 @@ export function RepositoryConfigDialog({ api, cwd, repositories, onCancel, onSav
               {addedPath !== null ? t('repositoryConfig.addedDraft', { path: addedPath }) : null}
             </div>
             <div className="vcs-dialog-actions vcs-repository-add-actions">
-              <button type="button" className="vcs-button" aria-disabled={!canPreview} onClick={checkPath}>
+              <Button variant="outline" size="sm" aria-disabled={!canPreview} onClick={checkPath}>
                 {t('repositoryConfig.preview')}
-              </button>
-              <button type="button" className="vcs-button" disabled={!canAdd} onClick={add}>
+              </Button>
+              <Button variant="outline" size="sm" disabled={!canAdd} onClick={add}>
                 {t('repositoryConfig.add')}
-              </button>
+              </Button>
             </div>
             {ruleLimitReached ? <p className="vcs-dialog-text">{t('repositoryConfig.ruleLimit', { limit: REPOSITORY_CONFIG_PATH_MAX })}</p> : null}
             {duplicate ? <p className="vcs-dialog-text">{t('repositoryConfig.duplicate')}</p> : null}
@@ -494,12 +505,12 @@ export function RepositoryConfigDialog({ api, cwd, repositories, onCancel, onSav
           data-idle={scan.status === 'idle' || undefined}>
           {scanMatches.length > 1 ? (
             <div className="vcs-dialog-actions vcs-repository-add-actions vcs-repository-scan-actions">
-              <button ref={scanAddAllRef} type="button" className="vcs-button" disabled={!canAddAllScanned}
-                onClick={() => { addScanned(scanMatches.map(root => root.path)) }}>{t('repositoryConfig.addScannedAll')}</button>
+              <Button ref={scanAddAllRef} variant="outline" size="sm" disabled={!canAddAllScanned}
+                onClick={() => { addScanned(scanMatches.map(root => root.path)) }}>{t('repositoryConfig.addScannedAll')}</Button>
             </div>
           ) : null}
           <div role="status" className="vcs-repository-feedback">
-            {scan.status === 'scanning' ? t('repositoryConfig.scanningUnlisted') : null}
+            {scan.status === 'scanning' ? <><StateDot state="ongoing" size={12} />{t('repositoryConfig.scanningUnlisted')}</> : null}
             {scan.status === 'ready' ? (
               <>
                 {scan.result.roots.length === 0 ? t('repositoryConfig.noUnlisted')
@@ -517,40 +528,40 @@ export function RepositoryConfigDialog({ api, cwd, repositories, onCancel, onSav
               {scanMatches.map(root => (
                 <li key={root.path}>
                   <code>{root.path}</code>
-                  <button type="button" className="vcs-button" disabled={!editing || scanCapacity < 1}
+                  <Button variant="outline" size="sm" disabled={!editing || scanCapacity < 1}
                     ref={button => {
                       if (button === null) scanAddButtons.current.delete(root.path)
                       else scanAddButtons.current.set(root.path, button)
                     }}
                     aria-label={t('repositoryConfig.addScannedPath', { path: root.path })}
-                    onClick={() => { addScanned([root.path]) }}>{t('repositoryConfig.add')}</button>
+                    onClick={() => { addScanned([root.path]) }}>{t('repositoryConfig.add')}</Button>
                 </li>
               ))}
             </ul>
           ) : null}
         </section>
       ) : null}
-      {saving ? <p className="vcs-dialog-busy" role="status">{t('repositoryConfig.saving')}</p> : null}
+      {saving ? <p className="vcs-dialog-busy" role="status"><StateDot state="ongoing" size={12} />{t('repositoryConfig.saving')}</p> : null}
       {loadError ?? configError ?? saveError ? (
         <p className="vcs-dialog-error" role="alert">{errorMessage(t, loadError ?? configError ?? saveError)}</p>
       ) : null}
       <div className="vcs-dialog-actions vcs-repository-footer">
         {editable ? (
-          <button ref={scanButtonRef} type="button" className="vcs-button vcs-repository-scan"
+          <Button ref={scanButtonRef} variant="outline" size="sm" className="vcs-repository-scan"
             aria-controls="vcs-repository-scan-results"
             aria-disabled={!editing || scan.status === 'scanning'} onClick={findUnlisted}>
             {t('repositoryConfig.scanUnlisted')}
-          </button>
+          </Button>
         ) : null}
         {conflict || configError || loadError ? (
-          <button type="button" className="vcs-button" onClick={reload}>
+          <Button variant="outline" size="sm" onClick={reload}>
             {conflict ? t('repositoryConfig.discardReload') : t('error.retry')}
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className="vcs-button" aria-disabled={saving} onClick={() => { if (!saving) onCancel() }}>
+        <Button variant="outline" size="sm" aria-disabled={saving} onClick={() => { if (!saving) onCancel() }}>
           {t('branch.cancel')}
-        </button>
-        <button type="submit" className="vcs-button vcs-repository-save" disabled={!canSave}>{t('repositoryConfig.save')}</button>
+        </Button>
+        <Button type="submit" variant="primary" size="sm" className="vcs-repository-save" disabled={!canSave}>{t('repositoryConfig.save')}</Button>
       </div>
     </Dialog>
   )

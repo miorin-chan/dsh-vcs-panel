@@ -26,7 +26,7 @@ export const SPLIT_MIN_WIDTH = 640
 
 /** Rendered height of one diff line at the default code font size, in CSS
  * pixels (`--vcs-diff-line-height` in FileDiff.css). */
-const LINE_HEIGHT = 20
+const LINE_HEIGHT = 22
 
 /** Lines `FileDiff` renders at most per comparison. */
 const MAX_LINES = 5000

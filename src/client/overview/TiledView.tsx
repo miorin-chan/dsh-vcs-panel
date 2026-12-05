@@ -16,7 +16,7 @@ import { COMMIT_ACTION_META } from '../commit.js'
 import { formatCount, formatPlural } from '../format.js'
 import { isContextMenuKey } from '../keys.js'
 import { resolveColor } from '../history/layout.js'
-import { OpenRepositoryIcon, SyncButton } from '../ui.jsx'
+import { Button, OpenRepositoryIcon, SyncButton } from '../ui.jsx'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import { repositorySync, tileDirectActions, writeReason } from './directActions.js'
 import type { TileDirectAction } from './directActions.js'
@@ -403,10 +403,11 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
                 behind: formatCount(pointer.track?.behind ?? 0, locale),
               })}\n${t('top.syncHint')}` : label)
           return (
-            <button
+            <Button
               key={action.kind}
-              type="button"
-              className={`vcs-button vcs-tile-direct-action${action.domain === 'stash' && action.kind === 'drop' ? ' vcs-button-danger' : ''}`}
+              variant="outline"
+              size="sm"
+              className={`vcs-tile-direct-action${action.domain === 'stash' && action.kind === 'drop' ? ' vcs-button-danger' : ''}`}
               data-tile-action={action.kind}
               title={title}
               aria-disabled={reason === undefined ? undefined : true}
@@ -426,15 +427,15 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
               }}
             >
               <span>{label}</span>
-            </button>
+            </Button>
           )
         })}
         {hasActions ? (
-          <button type="button" className="vcs-button" onClick={event => { onActions(event.currentTarget) }}>{t('tile.actions')}</button>
+          <Button variant="outline" size="sm" onClick={event => { onActions(event.currentTarget) }}>{t('tile.actions')}</Button>
         ) : null}
-        <button type="button" className="vcs-button vcs-button-primary" onClick={onOpen}>
+        <Button variant="primary" size="sm" onClick={onOpen}>
           {t('tile.openTimeline')} <kbd aria-hidden="true">↵</kbd>
-        </button>
+        </Button>
       </span>
     </>
   )

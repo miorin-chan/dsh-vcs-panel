@@ -3,17 +3,17 @@
  *
  * Vendored from DeepSeek Harness
  * `@deepseek-ai/dsh-client-ui-deliverables/src/client/FileDiff.module.css`.
- * CSS modules were replaced with the `vcs-diff-` / `vcs-hl-` prefixes so the
- * stylesheet can be imported as text by the client entry. Theme variables
- * follow the original; no literal UI colors are used. The panel reads code
- * at the host's inline-code size (12px) on 20px rows instead of the original
- * code-block size (11px) on 22px rows; both follow the user's code font size.
+ * CSS modules were replaced with the `vcs-diff-` prefix so the stylesheet can
+ * be imported as text by the client entry. Typography and row height follow
+ * DSH's code-block font (11px on 22px rows, shifting with `--dsh-code-font-delta`),
+ * while keeping the stageable line-number gutter wide enough for four-digit
+ * numbers and hover `+`/`−` stage buttons.
  */
 
 .vcs-diff-root {
   --vcs-diff-empty-fill: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 50%, transparent);
-  /* `detail.js` estimates unloaded comparisons with the 20px default. */
-  --vcs-diff-line-height: calc(20px + var(--dsh-code-font-delta, 0px));
+  /* `detail.js` estimates unloaded comparisons with the 22px default. */
+  --vcs-diff-line-height: calc(22px + var(--dsh-code-font-delta, 0px));
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -44,26 +44,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.vcs-diff-retry {
-  box-sizing: border-box;
-  padding: 2px 10px;
-  font: inherit;
-  color: var(--dsw-alias-label-primary);
-  cursor: pointer;
-  background: transparent;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 4px;
-}
-
-.vcs-diff-retry:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.vcs-diff-retry:focus-visible {
-  outline: 1px solid var(--dsw-alias-label-primary);
-  outline-offset: 1px;
-}
-
 .vcs-diff-body {
   display: flex;
   flex: 1 1 auto;
@@ -71,7 +51,7 @@
   min-height: 0;
   padding: 8px 0 16px;
   overflow: auto;
-  font: var(--dsw-font-markdown-code, 12px/20px var(--dsw-font-markdown-code-font-family, ui-monospace, monospace));
+  font: var(--dsw-font-markdown-code-block, 11px/22px var(--ds-font-family-code, ui-monospace, monospace));
   font-variant-ligatures: none;
 }
 
@@ -105,43 +85,25 @@
 }
 
 /* Horizontal scrollbars stay quiet until the diff is hovered or scrolled,
-   without toggling `overflow-x` (avoiding layout shift on classic-scrollbar platforms). */
+   reusing DSH's `--dsh-scrollbar-thumb` variables without toggling `overflow-x`. */
 .vcs-diff-body,
 .vcs-diff-column {
-  --vcs-diff-scrollbar: transparent;
-  scrollbar-width: thin;
-  scrollbar-color: var(--vcs-diff-scrollbar) transparent;
+  --dsh-scrollbar-thumb: transparent;
+  --dsh-scrollbar-thumb-hover: transparent;
 }
 
-.vcs-diff-body:hover,
 .vcs-diff-body[data-h-scrolling],
-.vcs-diff-columns:hover .vcs-diff-column,
 .vcs-diff-column[data-h-scrolling] {
-  --vcs-diff-scrollbar: color-mix(in srgb, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)) 45%, transparent);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l1);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l1);
 }
 
-.vcs-diff-body::-webkit-scrollbar,
-.vcs-diff-column::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.vcs-diff-body::-webkit-scrollbar-track,
-.vcs-diff-column::-webkit-scrollbar-track,
-.vcs-diff-body::-webkit-scrollbar-corner,
-.vcs-diff-column::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-.vcs-diff-body::-webkit-scrollbar-thumb,
-.vcs-diff-column::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--vcs-diff-scrollbar);
-}
-
-.vcs-diff-body::-webkit-scrollbar-thumb:hover,
-.vcs-diff-column::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)) 68%, transparent);
+@media (hover: hover) {
+  .vcs-diff-body:hover,
+  .vcs-diff-columns:hover .vcs-diff-column {
+    --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l1);
+    --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l1);
+  }
 }
 
 .vcs-diff-side-line {
@@ -212,10 +174,16 @@
   transition: opacity 0.1s ease;
 }
 
-.vcs-diff-hunk-header:hover .vcs-diff-hunk-actions,
 .vcs-diff-hunk-header:focus-within .vcs-diff-hunk-actions {
   opacity: 1;
   pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .vcs-diff-hunk-header:hover .vcs-diff-hunk-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 @media (hover: none) {
@@ -230,7 +198,7 @@
   height: 20px;
   padding: 0 7px;
   border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 4px;
+  border-radius: var(--dsw-radius-xs, 4px);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary);
   font-family: var(--dsw-font-family, system-ui, -apple-system, sans-serif);
@@ -241,10 +209,12 @@
   cursor: pointer;
 }
 
-.vcs-diff-hunk-btn:hover:not([aria-disabled='true']) {
-  border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-primary);
+@media (hover: hover) {
+  .vcs-diff-hunk-btn:hover:not([aria-disabled='true']) {
+    border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
 .vcs-diff-hunk-btn[aria-disabled='true'],
@@ -321,16 +291,18 @@
   height: 12px;
 }
 
-.vcs-diff-number-stageable:hover .vcs-diff-number-text {
-  opacity: 0;
-}
+@media (hover: hover) {
+  .vcs-diff-number-stageable:hover .vcs-diff-number-text {
+    opacity: 0;
+  }
 
-.vcs-diff-number-stageable:hover .vcs-diff-line-stage {
-  opacity: 1;
-}
+  .vcs-diff-number-stageable:hover .vcs-diff-line-stage {
+    opacity: 1;
+  }
 
-.vcs-diff-number-stageable:hover .vcs-diff-line-stage:not([aria-disabled='true']) {
-  background: color-mix(in srgb, var(--vcs-diff-marker, var(--dsw-alias-brand-primary)) 16%, transparent);
+  .vcs-diff-number-stageable:hover .vcs-diff-line-stage:not([aria-disabled='true']) {
+    background: color-mix(in srgb, var(--vcs-diff-marker, var(--dsw-alias-brand-primary)) 16%, transparent);
+  }
 }
 
 .vcs-diff-line-stage[aria-disabled='true'] {
@@ -355,42 +327,24 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm, 6px);
+  padding: 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 12px);
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1));
-  box-shadow: 0 4px 14px var(--dsw-alias-shadow, rgb(0 0 0 / 22%));
+  box-shadow: var(--dsw-elevation-panel);
 }
 
 .vcs-diff-selection-btn {
-  box-sizing: border-box;
   height: 24px;
   padding: 0 10px;
-  border: 0.5px solid transparent;
-  border-radius: 4px;
-  background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-bg-base);
-  font-family: var(--dsw-font-family, system-ui, -apple-system, sans-serif);
   font-size: 12px;
-  font-weight: 500;
-  line-height: 22px;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
-.vcs-diff-selection-btn[data-stage-selection='unstage'] {
-  border-color: var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
-}
-
-.vcs-diff-selection-btn:hover:not([aria-disabled='true']) {
-  filter: brightness(1.06);
-}
-
-.vcs-diff-selection-btn[data-stage-selection='unstage']:hover:not([aria-disabled='true']) {
-  filter: none;
-  background: var(--dsw-alias-interactive-bg-hover);
+.vcs-diff-selection-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+  --dsw-alias-interactive-bg-hover: transparent;
+  --dsw-alias-button-primary-bg-hover: var(--dsw-alias-button-primary-bg);
 }
 
 .vcs-diff-sign {
@@ -459,40 +413,10 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.vcs-diff-context .vcs-diff-text[data-diff-code] {
+  color: var(--shiki-foreground);
+}
+
 .vcs-diff-empty {
   background: var(--vcs-diff-empty-fill);
-}
-
-/* Token colors come from the host theme's Shiki variables; both themes are covered by DSH. */
-.vcs-hl-keyword {
-  color: var(--shiki-token-keyword, var(--shiki-foreground));
-}
-
-.vcs-hl-string {
-  color: var(--shiki-token-string, var(--shiki-foreground));
-}
-
-.vcs-hl-comment {
-  color: var(--shiki-token-comment, var(--shiki-foreground));
-}
-
-.vcs-hl-constant,
-.vcs-hl-number {
-  color: var(--shiki-token-constant, var(--shiki-foreground));
-}
-
-.vcs-hl-function {
-  color: var(--shiki-token-function, var(--shiki-foreground));
-}
-
-.vcs-hl-parameter {
-  color: var(--shiki-token-parameter, var(--shiki-foreground));
-}
-
-.vcs-hl-punctuation {
-  color: var(--shiki-token-punctuation, var(--shiki-foreground));
-}
-
-.vcs-hl-link {
-  color: var(--shiki-token-link, var(--shiki-foreground));
 }

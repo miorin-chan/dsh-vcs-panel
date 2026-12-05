@@ -121,6 +121,10 @@ export class FakeElement {
     if (selector.includes(',')) return selector.split(',').some(part => this.matchesSelector(part.trim()))
     const compound = /^(\.[\w-]+)(\[.+\])$/u.exec(selector)
     if (compound !== null) return this.matchesSelector(compound[1]) && this.matchesSelector(compound[2])
+    if (/^(?:\[[a-z0-9-]+(?:="[^"]*")?\]){2,}$/iu.test(selector)) {
+      return [...selector.matchAll(/\[([a-z0-9-]+)(?:="([^"]*)")?\]/giu)]
+        .every(([, attr, value]) => (value === undefined ? this.attributes.has(attr) : this.attributes.get(attr) === value))
+    }
     const exact = /^\[([a-z0-9-]+)="([^"]*)"\]$/iu.exec(selector)
     if (exact !== null) return this.attributes.get(exact[1]) === exact[2]
     const present = /^\[([a-z0-9-]+)\]$/iu.exec(selector)
@@ -171,6 +175,7 @@ function shallowEqual(left, right) {
 export function createHarness({ width = 1000 } = {}) {
   const Fragment = Symbol('Fragment')
   const MEMO = Symbol('memo')
+  const FORWARD_REF = Symbol('forwardRef')
   let activeInstance = null
 
   const docListeners = new Map()
@@ -256,6 +261,12 @@ export function createHarness({ width = 1000 } = {}) {
     createElement,
     memo(component) {
       return { $$typeof: MEMO, type: component }
+    },
+    forwardRef(render) {
+      return { $$typeof: FORWARD_REF, render }
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) {
+      return getSnapshot()
     },
     useState(initial) {
       const inst = activeInstance
@@ -406,14 +417,17 @@ export function createHarness({ width = 1000 } = {}) {
       return reconcileList(prev?.kind === 'list' ? prev : (unmountNode(prev), null), items)
     }
     const isMemo = typeof vnode.type === 'object' && vnode.type?.$$typeof === MEMO
-    const fn = isMemo ? vnode.type.type : vnode.type
+    const inner = isMemo ? vnode.type.type : vnode.type
+    const isForwardRef = typeof inner === 'object' && inner?.$$typeof === FORWARD_REF
+    const fn = isForwardRef ? inner.render : inner
     if (typeof fn === 'function') {
       if (prev?.kind === 'component' && prev.fn === fn && prev.key === vnode.key) {
-        if (isMemo && shallowEqual(prev.props, vnode.props) && !hasDirty(prev)) {
+        if (isMemo && shallowEqual(prev.props, vnode.props) && (!isForwardRef || Object.is(prev.ref, vnode.ref)) && !hasDirty(prev)) {
           return prev
         }
         prev.dirty = false
         prev.props = vnode.props
+        prev.ref = vnode.ref
         prev.hookIndex = 0
         prev.localLayout = []
         prev.localPassive = []
@@ -421,7 +435,7 @@ export function createHarness({ width = 1000 } = {}) {
         activeInstance = prev
         let rendered
         try {
-          rendered = fn(vnode.props)
+          rendered = isForwardRef ? fn(vnode.props, vnode.ref) : fn(vnode.props)
         } finally {
           activeInstance = saved
         }
@@ -438,6 +452,7 @@ export function createHarness({ width = 1000 } = {}) {
         fn,
         key: vnode.key,
         props: vnode.props,
+        ref: vnode.ref,
         hooks: [],
         hookIndex: 0,
         child: null,
@@ -448,7 +463,7 @@ export function createHarness({ width = 1000 } = {}) {
       activeInstance = inst
       let rendered
       try {
-        rendered = fn(vnode.props)
+        rendered = isForwardRef ? fn(vnode.props, vnode.ref) : fn(vnode.props)
       } finally {
         activeInstance = saved
       }
@@ -759,7 +774,7 @@ export async function loadClientModule(entryRelPath, harness) {
       platform: 'browser',
       target: 'es2020',
       jsx: 'automatic',
-      external: ['react', 'react/jsx-runtime'],
+      external: ['react', 'react/jsx-runtime', '@deepseek-ai/*'],
       loader: { '.css': 'text' },
     })
     code = built.outputFiles[0].text

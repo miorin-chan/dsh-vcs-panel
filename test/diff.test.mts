@@ -1,11 +1,10 @@
 /**
- * Tests for the vendored FileDiff renderer and its local highlighter.
+ * Tests for the vendored FileDiff renderer and its defensive primitives adapter.
  *
- * `node --test` cannot parse JSX and the plugin has no installed React, so the
- * test registers a tiny loader that (a) loads `.jsx` modules as ESM and
- * (b) resolves `react` to a minimal element/hook stub. The component is written
- * without JSX syntax for the same reason; its element tree is inspected here
- * without a DOM.
+ * `node --test` cannot parse JSX and the plugin runs tests against `lib/client/`,
+ * so the test registers a tiny loader that resolves `react` to a minimal
+ * element/hook stub. The component is written without JSX syntax for the same
+ * reason; its element tree is inspected here without a DOM.
  */
 
 import assert from 'node:assert/strict'
@@ -23,12 +22,16 @@ export function createElement(type, props, ...children) {
   return { type, key: source.key, props: next }
 }
 export const Fragment = Symbol('Fragment')
+export function forwardRef(render) {
+  return { $$typeof: Symbol('forwardRef'), render }
+}
 export function useCallback(fn) { return fn }
 export function useEffect() {}
 export function useLayoutEffect() {}
 export function useMemo(factory) { return factory() }
 export function useRef(value) { return { current: value } }
 export function useState(value) { return [value, () => {}] }
+export function useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() }
 `
 
 const reactUrl = 'data:text/javascript;base64,' + Buffer.from(REACT_STUB).toString('base64')
@@ -45,7 +48,6 @@ export async function load(url, context, nextLoad) {
 register('data:text/javascript,' + encodeURIComponent(loaderSource))
 
 const diffModule = await import(new URL('../lib/client/diff/FileDiff.js', import.meta.url))
-const highlightModule = await import(new URL('../lib/client/diff/highlight.js', import.meta.url))
 
 const {
   FileDiff,
@@ -58,24 +60,19 @@ const {
   MAX_RENDERED_LINES,
 } = diffModule
 
-const {
-  TOKEN_KINDS,
-  SUPPORTED_LANGUAGES,
-  languageForPath,
-  highlightLines,
-  tokenizeLines,
-} = highlightModule
-
 // ---------------------------------------------------------------------------
 // Small element-tree helpers (no DOM).
 // ---------------------------------------------------------------------------
 
-/** Render function components with the stubbed hooks until only host nodes remain. */
+/** Render function and forwardRef components with the stubbed hooks until only host nodes remain. */
 function renderTree(node) {
   if (node === null || node === undefined) return node
   if (Array.isArray(node)) return node.map(renderTree)
   if (typeof node !== 'object') return node
   if (typeof node.type === 'function') return renderTree(node.type(node.props))
+  if (typeof node.type === 'object' && node.type !== null && typeof node.type.render === 'function') {
+    return renderTree(node.type.render(node.props, node.props?.ref ?? null))
+  }
   const children = node.props?.children
   if (children === undefined) return node
   return { ...node, props: { ...node.props, children: renderTree(children) } }
@@ -126,20 +123,15 @@ function tFor(calls) {
   }
 }
 
-/** Compare a highlighted line to the exact source line. */
-function assertTokensRoundTrip(lines, highlighted) {
-  assert.ok(Array.isArray(highlighted), 'expected token runs')
-  assert.equal(highlighted.length, lines.length)
-  lines.forEach((line, index) => {
-    const run = highlighted[index]
-    assert.ok(Array.isArray(run), `line ${index} should be a token array`)
-    assert.equal(run.map(token => token.text).join(''), line, `line ${index} text must be preserved`)
-    for (const token of run) {
-      assert.equal(typeof token.text, 'string')
-      assert.ok(token.text.length > 0, 'tokenizer must not emit empty tokens')
-      assert.ok(token.kind === undefined || TOKEN_KINDS.includes(token.kind), `unknown kind ${token.kind}`)
-    }
-  })
+function withTestPrimitives(primitives, run) {
+  const previous = globalThis.__DSH_TEST_PRIMITIVES__
+  globalThis.__DSH_TEST_PRIMITIVES__ = primitives
+  try {
+    return run()
+  } finally {
+    if (previous === undefined) delete globalThis.__DSH_TEST_PRIMITIVES__
+    else globalThis.__DSH_TEST_PRIMITIVES__ = previous
+  }
 }
 
 const HUNK = { oldStart: 10, oldLines: 3, newStart: 20, newLines: 3, lines: [' ctx', '-old', '+new'] }
@@ -307,7 +299,7 @@ test('FileDiff renders loading and missing states through t', () => {
   assert.deepEqual(calls.map(call => call.key), ['diff.loading', 'diff.loading', 'diff.missing'])
 })
 
-test('FileDiff error state renders a plain retry button and calls retry', () => {
+test('FileDiff error state renders an outline retry button and calls retry', () => {
   const calls = []
   let retried = 0
   const tree = renderFileDiff({
@@ -320,7 +312,9 @@ test('FileDiff error state renders a plain retry button and calls retry', () => 
   const button = elements(tree).find(element => element.type === 'button')
   assert.ok(button, 'expected a retry button')
   assert.equal(button.props.type, 'button')
-  assert.equal(button.props.className, 'vcs-diff-retry')
+  assert.equal(hasClass(button, 'vcs-diff-retry'), true)
+  assert.equal(button.props['data-button-variant'], 'outline')
+  assert.equal(button.props['data-button-size'], 'sm')
   assert.equal(textOf(button), 'diff.retry')
   assert.equal(textOf(tree).includes('diff.error'), true)
   button.props.onClick()
@@ -368,15 +362,34 @@ test('FileDiff unified view renders hunk header, numbers, signs, and token spans
   assert.deepEqual(rows.map(row => textOf(row)), ['1020 ctx', '11-old', '21+new'])
 })
 
-test('FileDiff highlights file text without innerHTML and preserves tokens', () => {
+test('FileDiff highlights file text via DSH primitives without innerHTML and degrades cleanly without them', () => {
   const state = textDiff({ path: 'a.js', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['+const answer = "yes"'] }] })
-  const tree = renderFileDiff({ state, split: false, wrap: false, retry() {}, t: tFor([]) })
-  for (const element of elements(tree)) {
+
+  // Without runtime primitives, FileDiff renders plain monospace text safely.
+  const plainTree = renderFileDiff({ state, split: false, wrap: false, retry() {}, t: tFor([]) })
+  const plainText = findByClass(plainTree, 'vcs-diff-text')
+  assert.equal(textOf(plainText), 'const answer = "yes"')
+  assert.equal(Object.hasOwn(plainText.props ?? {}, 'data-diff-code'), false)
+
+  // With DSH primitives seeded, FileDiff renders Shiki token style spans without innerHTML.
+  const seededTree = withTestPrimitives({
+    languageForPath: path => (path.endsWith('.js') ? 'typescript' : undefined),
+    useCodeHighlighter: language => code => {
+      if (language !== 'typescript') return undefined
+      return code.split('\n').map(line => (
+        line.startsWith('const')
+          ? [{ text: 'const', style: { color: 'var(--shiki-token-keyword)' } }, { text: line.slice(5), style: { color: 'var(--shiki-foreground)' } }]
+          : [{ text: line, style: { color: 'var(--shiki-foreground)' } }]
+      ))
+    },
+  }, () => renderFileDiff({ state, split: false, wrap: false, retry() {}, t: tFor([]) }))
+  for (const element of elements(seededTree)) {
     assert.equal(Object.hasOwn(element.props ?? {}, 'dangerouslySetInnerHTML'), false)
   }
-  const text = findByClass(tree, 'vcs-diff-text')
+  const text = findByClass(seededTree, 'vcs-diff-text')
+  assert.equal(text.props['data-diff-code'], '')
   assert.equal(textOf(text), 'const answer = "yes"')
-  const highlighted = elements(text).filter(element => hasClass(element, 'vcs-hl-keyword'))
+  const highlighted = elements(text).filter(element => element.props?.style?.color === 'var(--shiki-token-keyword)')
   assert.equal(highlighted.length, 1)
   assert.equal(textOf(highlighted[0]), 'const')
 })
@@ -438,229 +451,4 @@ test('FileDiff falls back to one column for one-sided comparisons', () => {
   })
   assert.equal(findByAttribute(tree, 'data-review-view').props['data-review-view'], 'unified')
   assert.equal(elements(tree).some(element => hasClass(element, 'vcs-diff-column')), false)
-})
-
-// ---------------------------------------------------------------------------
-// Language resolution.
-// ---------------------------------------------------------------------------
-
-const LANGUAGE_BY_EXTENSION = {
-  js: 'javascript',
-  jsx: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  ts: 'typescript',
-  tsx: 'typescript',
-  json: 'json',
-  jsonc: 'json',
-  css: 'css',
-  scss: 'css',
-  less: 'css',
-  html: 'html',
-  htm: 'html',
-  xml: 'html',
-  svg: 'html',
-  vue: 'html',
-  svelte: 'html',
-  md: 'markdown',
-  mdx: 'markdown',
-  py: 'python',
-  sh: 'shell',
-  bash: 'shell',
-  zsh: 'shell',
-  go: 'go',
-  rs: 'rust',
-  java: 'java',
-  kt: 'kotlin',
-  kts: 'kotlin',
-  c: 'c',
-  h: 'c',
-  cc: 'cpp',
-  cpp: 'cpp',
-  hpp: 'cpp',
-  m: 'c',
-  mm: 'cpp',
-  rb: 'ruby',
-  php: 'php',
-  yaml: 'yaml',
-  yml: 'yaml',
-  toml: 'toml',
-  sql: 'sql',
-  lua: 'lua',
-}
-
-test('languageForPath resolves every supported extension', () => {
-  for (const [extension, language] of Object.entries(LANGUAGE_BY_EXTENSION)) {
-    assert.equal(languageForPath(`src/file.${extension}`), language, `extension ${extension}`)
-    assert.equal(languageForPath(`src/FILE.${extension.toUpperCase()}`), language, `uppercase extension ${extension}`)
-    assert.equal(languageForPath(`C:\\repo\\src\\file.${extension}`), language, `windows path ${extension}`)
-  }
-  for (const language of new Set(Object.values(LANGUAGE_BY_EXTENSION))) {
-    assert.ok(SUPPORTED_LANGUAGES.includes(language), `scanner registered for ${language}`)
-  }
-})
-
-test('languageForPath returns undefined for unsupported or extensionless paths', () => {
-  for (const path of ['README', 'src/data.txt', 'archive.tar.gz', 'src/file.', '.gitignore', 'src/.eslintrc', 42, null, undefined]) {
-    assert.equal(languageForPath(path), undefined, String(path))
-  }
-})
-
-test('highlightLines returns undefined for unsupported languages', () => {
-  assert.equal(highlightLines('README', ['text']), undefined)
-  assert.equal(highlightLines('notes.txt', ['text']), undefined)
-  assert.equal(tokenizeLines('plaintext', ['text']), undefined)
-  assert.deepEqual(tokenizeLines('javascript', []), [])
-})
-
-// ---------------------------------------------------------------------------
-// Highlighter invariants.
-// ---------------------------------------------------------------------------
-
-const SAMPLES = [
-  ['src/a.js', ['const answer = "yes"', '// note', 'function run(a, b) {', '  return `x${a}`', '}', '/* open', 'still', '*/']],
-  ['src/a.jsx', ['export function App() {', '  return <div className="x">hi</div>', '}']],
-  ['src/a.mjs', ['import x from "y"', 'export const n = 1']],
-  ['src/a.cjs', ['module.exports = { n: null }']],
-  ['src/a.ts', ['interface Point { x: number; y: number }', 'const p: Point = { x: 1, y: 2 }']],
-  ['src/a.tsx', ['const App = () => <div className="x" />']],
-  ['data/a.json', ['{"a": 1, "b": [true, null]}']],
-  ['data/a.jsonc', ['// comment', '{ "a": 1 }']],
-  ['styles/a.css', ['.a { color: #fff; margin: 0; }', '@media screen { .b { top: 10px; } }']],
-  ['styles/a.scss', ['$color: #123; // note', '.a { color: $color; }']],
-  ['styles/a.less', ['@color: #456;', '.a { color: @color; }']],
-  ['page/a.html', ['<!-- start', 'still', '--> <div class="x" data-id=\'1\'>hi &amp; bye</div>']],
-  ['page/a.xml', ['<?xml version="1.0"?>', '<root><item id="1">text</item></root>']],
-  ['page/a.svg', ['<svg viewBox="0 0 10 10"><path d="M0 0h10v10z" /></svg>']],
-  ['page/a.vue', ['<template><div :class="x">{{ label }}</div></template>', '<script setup>const label = "x"</script>']],
-  ['page/a.svelte', ['<script>let n = 0</script>', '<button on:click={() => n += 1}>{n}</button>']],
-  ['docs/a.md', ['# Title', '[site](https://example.com)', '`inline`', '<!-- md', 'x -->', '```js', 'const x = 1', '```', '**bold** and _em_']],
-  ['docs/a.mdx', ['import X from "./x"', '<X title="hi" />']],
-  ['py/a.py', ['def greet(name):', '    # hi', '    s = """start', 'body', '"""', '    return True']],
-  ['bin/a.sh', ['#!/usr/bin/env bash', '# comment', 'echo $HOME', 'if [ -f x ]; then echo "ok"; fi', 'for f in *.txt; do echo "$f"; done']],
-  ['bin/a.bash', ['set -euo pipefail', 'echo ${HOME}']],
-  ['bin/a.zsh', ['local -a items', 'print $items[1]']],
-  ['go/a.go', ['package main', 'func main() {', '  x := 1', '  var s string = "hi"', '}']],
-  ['rust/a.rs', ['fn main() {', '  let x: i32 = 1;', '  // note', '}']],
-  ['jvm/A.java', ['public class A {', '  public static void main(String[] args) {', '    int x = 1;', '  }', '}']],
-  ['jvm/A.kt', ['fun greet(name: String) {', '  val x = 1', '}']],
-  ['native/a.c', ['#include <stdio.h>', 'int main(void) {', '  char *s = "hi";', '  /* comment */', '  return 0;', '}']],
-  ['native/a.cpp', ['namespace app {', 'class A { public: void f(); };', 'template <typename T> T id(T value) { return value; }', '}']],
-  ['native/a.m', ['#import <Foundation/Foundation.h>', 'int main() { @autoreleasepool {} return 0; }']],
-  ['ruby/a.rb', ['def greet(name)', '  # hi', '  puts "x #{name}"', 'end']],
-  ['web/a.php', ['<?php', 'function f($x) { return $x; }', '// note']],
-  ['conf/a.yaml', ['key: value # comment', 'list:', '  - true', '  - 42', 'quoted: "a # b"']],
-  ['conf/a.yml', ['name: demo', 'enabled: false']],
-  ['conf/a.toml', ['[table]', 'key = "value" # note', 'flag = true', 'num = 42']],
-  ['db/a.sql', ['SELECT * FROM users WHERE id = 1;', '-- comment', "UPDATE t SET name = 'x' WHERE id = ?;"]],
-  ['lua/a.lua', ['local function f(x)', '  --[[ long', '  comment ]]', '  return x', 'end']],
-]
-
-test('highlightLines supports every required language and preserves exact line text', () => {
-  for (const [path, lines] of SAMPLES) {
-    const highlighted = highlightLines(path, lines)
-    assert.notEqual(highlighted, undefined, `expected highlighting for ${path}`)
-    assertTokensRoundTrip(lines, highlighted)
-  }
-})
-
-test('highlightLines is deterministic and state is fresh per file', () => {
-  const lines = ['/* open', 'still', '*/ const x = 1']
-  assert.deepEqual(highlightLines('a.js', lines), highlightLines('a.js', lines))
-  const first = highlightLines('a.js', lines)
-  const second = highlightLines('a.js', ['const y = 2'])
-  assert.equal(first[1][0].text, 'still')
-  assert.deepEqual(second[0][0], { text: 'const', kind: 'keyword' })
-})
-
-test('highlightLines carries block comments, template strings, and HTML comments across lines', () => {
-  const js = highlightLines('a.js', ['/* start', 'still a comment', '*/ const x = 1'])
-  assert.deepEqual(js[1], [{ text: 'still a comment', kind: 'comment' }])
-  assert.deepEqual(js[2][0], { text: '*/', kind: 'comment' })
-  assert.equal(js[2].find(token => token.text === 'const').kind, 'keyword')
-
-  const template = highlightLines('a.js', ['const a = `hello', 'world`', 'const b = 1'])
-  assert.equal(template[1][0].kind, 'string')
-  assert.equal(template[1][0].text, 'world`')
-  assert.equal(template[2][0].kind, 'keyword')
-
-  const python = highlightLines('a.py', ['s = """hello', 'world', '"""', 'x = 1'])
-  assert.deepEqual(python[1], [{ text: 'world', kind: 'string' }])
-  assert.deepEqual(python[2], [{ text: '"""', kind: 'string' }])
-  assert.equal(python[3][0].kind, undefined)
-
-  const html = highlightLines('a.html', ['<!-- start', 'still a comment', '--> <b>x</b>'])
-  assert.deepEqual(html[1], [{ text: 'still a comment', kind: 'comment' }])
-  assert.equal(html[2][0].kind, 'comment')
-
-  const css = highlightLines('a.css', ['/* open', 'still', '*/ .x {}'])
-  assert.deepEqual(css[1], [{ text: 'still', kind: 'comment' }])
-  assert.equal(css[2][0].kind, 'comment')
-
-  const lua = highlightLines('a.lua', ['--[[ open', 'still', ']] local x = 1'])
-  assert.deepEqual(lua[1], [{ text: 'still', kind: 'comment' }])
-  assert.equal(lua[2][0].kind, 'comment')
-})
-
-test('highlightLines never throws on empty lines, CRLF, or unterminated constructs', () => {
-  const weird = ['', '\r', '   ', 'const x = 1\r', '`', '"unterminated', '/*', '*/', '[[', ']]', '<!--', '=begin', '=end', '\\', "'", '"""']
-  for (const language of SUPPORTED_LANGUAGES) {
-    const highlighted = tokenizeLines(language, weird)
-    assert.notEqual(highlighted, undefined, language)
-    assertTokensRoundTrip(weird, highlighted)
-  }
-})
-
-test('highlightLines classifies representative keywords, strings, comments, numbers, and links', () => {
-  const tokenOf = (path, line, predicate) => {
-    const highlighted = highlightLines(path, [line])
-    assert.notEqual(highlighted, undefined)
-    return highlighted[0].find(predicate)
-  }
-
-  assert.deepEqual(tokenOf('a.js', 'const answer = "yes"', token => token.text === 'const'), { text: 'const', kind: 'keyword' })
-  assert.deepEqual(tokenOf('a.js', 'const answer = "yes"', token => token.text === '"yes"'), { text: '"yes"', kind: 'string' })
-  assert.deepEqual(tokenOf('a.js', '// note', token => true), { text: '// note', kind: 'comment' })
-  assert.deepEqual(tokenOf('a.js', 'function run(a, b) {', token => token.text === 'run'), { text: 'run', kind: 'function' })
-  assert.equal(tokenOf('a.js', 'function run(a, b) {', token => token.text === 'a').kind, 'parameter')
-  assert.equal(tokenOf('a.js', 'function run(a, b) {', token => token.text === 'b').kind, 'parameter')
-  assert.equal(tokenOf('a.js', 'const n = 42', token => token.text === '42').kind, 'number')
-  assert.equal(tokenOf('a.js', 'const b = true', token => token.text === 'true').kind, 'constant')
-
-  assert.equal(tokenOf('a.py', 'def greet(name):', token => token.text === 'def').kind, 'keyword')
-  assert.equal(tokenOf('a.py', 'def greet(name):', token => token.text === 'greet').kind, 'function')
-  assert.equal(tokenOf('a.py', 'def greet(name):', token => token.text === 'name').kind, 'parameter')
-  assert.equal(tokenOf('a.py', 'x = True', token => token.text === 'True').kind, 'constant')
-  assert.equal(tokenOf('a.py', '# note', token => true).kind, 'comment')
-
-  assert.equal(tokenOf('a.json', 'true', token => token.text === 'true').kind, 'constant')
-  assert.equal(tokenOf('a.json', '{"a": 1}', token => token.text === '"a"').kind, 'string')
-  assert.equal(tokenOf('a.json', '{"a": 1}', token => token.text === '1').kind, 'number')
-
-  assert.deepEqual(tokenOf('a.css', '.a { color: #fff; }', token => token.text === '#fff'), { text: '#fff', kind: 'constant' })
-  assert.equal(tokenOf('a.css', '@media screen {', token => token.text === '@media').kind, 'keyword')
-  assert.equal(tokenOf('a.css', '.a { color: red; }', token => token.text === 'red'), undefined)
-
-  assert.equal(tokenOf('a.sh', '# comment', token => true).kind, 'comment')
-  assert.deepEqual(tokenOf('a.sh', 'echo $HOME', token => token.text === '$HOME'), { text: '$HOME', kind: 'parameter' })
-
-  assert.deepEqual(tokenOf('a.md', '[site](https://example.com)', token => token.kind === 'link'), { text: 'https://example.com', kind: 'link' })
-  assert.equal(tokenOf('a.md', '`code`', token => token.kind === 'string').text, '`code`')
-
-  assert.equal(tokenOf('a.html', '<div class="x">', token => token.text === 'div').kind, 'keyword')
-  assert.equal(tokenOf('a.html', '<div class="x">', token => token.text === 'class').kind, 'parameter')
-  assert.equal(tokenOf('a.html', '<div class="x">', token => token.text === '"x"').kind, 'string')
-
-  assert.equal(tokenOf('a.go', 'func main() {', token => token.text === 'func').kind, 'keyword')
-  assert.equal(tokenOf('a.rs', 'fn main() {', token => token.text === 'fn').kind, 'keyword')
-  assert.equal(tokenOf('a.java', 'public class A {', token => token.text === 'public').kind, 'keyword')
-  assert.equal(tokenOf('a.kt', 'fun greet(name: String) {', token => token.text === 'fun').kind, 'keyword')
-  assert.equal(tokenOf('a.c', 'int main(void) {', token => token.text === 'int').kind, 'keyword')
-  assert.equal(tokenOf('a.cpp', 'class A {', token => token.text === 'class').kind, 'keyword')
-  assert.equal(tokenOf('a.rb', 'def greet', token => token.text === 'def').kind, 'keyword')
-  assert.equal(tokenOf('a.php', 'function f($x) {', token => token.text === '$x').kind, 'parameter')
-  assert.equal(tokenOf('a.sql', 'SELECT * FROM t', token => token.text === 'SELECT').kind, 'keyword')
-  assert.equal(tokenOf('a.lua', 'local x = 1', token => token.text === 'local').kind, 'keyword')
-  assert.equal(tokenOf('a.toml', 'flag = true', token => token.text === 'true').kind, 'constant')
-  assert.equal(tokenOf('a.yaml', 'key: value', token => token.text === 'key').kind, 'parameter')
 })

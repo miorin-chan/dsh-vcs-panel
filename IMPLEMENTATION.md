@@ -688,8 +688,11 @@ Node 原生擦除 `test/*.test.mts` 的类型，测试从客户端镜像导入�
 `npm run build:tools` 按 [tsconfig.tools.json](tsconfig.tools.json) 严格检查 `scripts/*.mts` 并在同目录生成 `.mjs`。
 `npm run build` 和 `npm run check` 都先编译工具。
 npm 包收录工具的 `.mjs` 入口、`.mts` 源码及编译配置，供源码重建。
-`tsc -p tsconfig.json` 以 `strict` 检查 `src/`。DSH 类型包只以 `import type` 使用：服务声明集中在 `src/dsh.d.ts`，
-`Context` 来自 `@deepseek-ai/cordis`，产物里没有 `@deepseek-ai/*` 的运行时 import。
+`tsc -p tsconfig.json` 以 `strict` 检查 `src/`。
+DSH 类型包只以 `import type` 使用：服务声明集中在 `src/dsh.d.ts`，`Context` 来自 `@deepseek-ai/cordis`。
+客户端半通过 `src/client/primitives.ts` 以 `try/catch` 可选读取宿主模块表提供的 `@deepseek-ai/dsh-client-ui-primitives`
+（并在 `package.json` 的 `dsh.client.inject` 中声明 `@deepseek-ai/dsh-client-ui-renderer`），
+其余 `@deepseek-ai/*` 包均不产生运行时 import。
 类型包版本由[版本同步工具](scripts/sync-types.mts)钉到运行中的 DSH 与 cordis。
 
 八种界面语言各自保存在 `src/client/locales/{zh,en,ja,es,fr,de,ru,pt}.ts` 并由 `src/client/locales.ts` 导出，
@@ -953,9 +956,15 @@ Client 顶层注入 `['slots', 'locale', 'uiConversation', 'sidebarRight', 'side
 
 ## 复用与来源
 
-- **diff 与语法高亮**：外部插件不能加载 Harness Client 内部包，
-  因此源码内嵌并适配 DSH 的 `FileDiff`（`src/client/diff/`），
-  配合本地语法 tokenizer 引用宿主 `--shiki-token-*` CSS 变量跟随主题着色。
+- **原生基础控件与主题**：`src/client/primitives.ts` 在运行时通过 `try/catch` 读取宿主模块表提供的
+  `@deepseek-ai/dsh-client-ui-primitives`（`Button`、`Input`、`SegmentedControl`、`Checkbox`、`StateDot`、
+  `IconSearchOutlineRegular`、`languageForPath`、`useCodeHighlighter`），用于仓库管理弹窗、共享操作弹窗、
+  全景/平铺控件与 diff 视图，并在缺少对应导出时退回至 `[data-vcs-fallback]` 的 `--dsw-*` token 样式实现。
+- **diff 与语法高亮**：源码内嵌并适配 DSH 的 `FileDiff`（`src/client/diff/`）以承接本地 `VcsHunk` 与行级暂存交互，
+  字号/行高对齐宿主 `FileDiff.module.css`（`--dsw-font-markdown-code-block`，
+  11px/22px，`detail.ts` 中 `LINE_HEIGHT = 22`），
+  语法高亮直接复用宿主的 `languageForPath` 与懒加载 Shiki `useCodeHighlighter`（输出 `--shiki-*` 样式，
+  缺失时退回纯文本等宽显示）。
 - **lane 图算法**：
   `src/client/history/layout.ts` 裁剪移植自 `git-graph-plus` 的 `git-graph-builder.ts`（commit `c6c2a9a`，
   源自 SourceGit `PathHelper`），移除本面板不使用的 upstream 可达性与分支自定义配色；不引入第三方运行库，

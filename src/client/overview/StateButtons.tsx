@@ -5,6 +5,7 @@
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
+import { SegmentedControl } from '../primitives.js'
 import type { TileOrder } from '../state.js'
 import type { FilterId } from './model.js'
 import { FILTERS } from './model.js'
@@ -52,10 +53,17 @@ export function StateButtons({ counts, filter, index, total, order, onStep, onOr
           )
         })}
       </div>
-      <div className="vcs-tile-order" role="group" aria-label={t('tile.order')}>
-        <button type="button" aria-pressed={order === 'attention'} onClick={() => { onOrder('attention') }}>{t('tile.orderAttention')}</button>
-        <button type="button" aria-pressed={order === 'directory'} onClick={() => { onOrder('directory') }}>{t('tile.orderDirectory')}</button>
-      </div>
+      <SegmentedControl
+        id="vcs-tile-order"
+        className="vcs-tile-order"
+        value={order}
+        onChange={onOrder}
+        label={t('tile.order')}
+        options={[
+          { value: 'attention', label: t('tile.orderAttention') },
+          { value: 'directory', label: t('tile.orderDirectory') },
+        ]}
+      />
     </>
   )
 }

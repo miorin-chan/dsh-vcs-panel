@@ -3,12 +3,10 @@
  *
  * Vendored from DeepSeek Harness
  * `@deepseek-ai/dsh-client-ui-deliverables/src/client/FileDiff.tsx` and
- * adapted to the plugin's local `VcsHunk` data contract. The two Harness
- * Client imports were replaced locally so this module stays importable by an
- * external plugin:
- *
- *   - `Button`                                   -> a plain styled <button type="button">
- *   - `languageForPath` + `useCodeHighlighter`   -> ./highlight.js
+ * adapted to the plugin's local `VcsHunk` data contract. `Button`,
+ * `languageForPath`, and `useCodeHighlighter` come from DSH's runtime
+ * `@deepseek-ai/dsh-client-ui-primitives` via `../primitives.js` (with local
+ * fallbacks when unavailable).
  *
  * The layout, line numbering, truncation, one-sided fallback, scroll syncing,
  * and state copy behavior follow the original. The module is written without
@@ -28,8 +26,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import { formatCount, formatPlural } from '../format.js'
 import { findAncestor } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import type { CodeToken } from './highlight.js'
-import { highlightLines } from './highlight.js'
+import { Button, languageForPath, useCodeHighlighter } from '../primitives.js'
+import type { CodeHighlighter, HighlightSpan } from '../primitives.js'
 
 /** Which comparison one hunk or line came from. */
 export type DiffSide = 'staged' | 'unstaged'
@@ -152,8 +150,8 @@ export type RenderSide = 'left' | 'right' | 'unified'
 
 /** Token runs for one hunk's old and new sides, when highlighting is supported. */
 export interface HunkHighlights {
-  old: Map<number, CodeToken[]> | undefined
-  new: Map<number, CodeToken[]> | undefined
+  old: Map<number, HighlightSpan[]> | undefined
+  new: Map<number, HighlightSpan[]> | undefined
 }
 
 /** One staging target collected from a changed line. */
@@ -372,28 +370,15 @@ function noteOf(diff: VcsTextDiff): string | undefined {
   return undefined
 }
 
-/** Theme class for a token kind; kinds are colored by FileDiff.css via Shiki variables. */
-const HIGHLIGHT_CLASS: Readonly<Record<string, string>> = {
-  keyword: 'vcs-hl-keyword',
-  string: 'vcs-hl-string',
-  number: 'vcs-hl-number',
-  comment: 'vcs-hl-comment',
-  function: 'vcs-hl-function',
-  parameter: 'vcs-hl-parameter',
-  constant: 'vcs-hl-constant',
-  punctuation: 'vcs-hl-punctuation',
-  link: 'vcs-hl-link',
-}
-
 /** One line of highlighted text: a plain text node, or token spans. */
-function DiffText({ text, spans }: { text: string; spans: CodeToken[] | undefined }) {
+function DiffText({ text, spans }: { text: string; spans: HighlightSpan[] | undefined }) {
   if (spans === undefined) {
     return h('span', { className: 'vcs-diff-text' }, text)
   }
   return h('span', { className: 'vcs-diff-text', 'data-diff-code': '' },
     spans.map((span, index) => h('span', {
       key: index,
-      className: span.kind === undefined ? undefined : HIGHLIGHT_CLASS[span.kind],
+      style: span.style,
     }, span.text)))
 }
 
@@ -434,21 +419,25 @@ function renderHunkHeader(label: string, actions: ReactNode, keyShortcuts: strin
  * The highlighter returns one token run per input line; empty terminal rows
  * stay aligned because the input lines are exactly the side's numbered rows.
  */
-function highlightedSide(rows: readonly HunkRow[], side: 'old' | 'new', path: string): Map<number, CodeToken[]> | undefined {
+function highlightedSide(
+  rows: readonly HunkRow[],
+  side: 'old' | 'new',
+  highlight: CodeHighlighter,
+): Map<number, HighlightSpan[]> | undefined {
   const source = rows.flatMap((row): { no: number; text: string }[] => {
     const no = row[side]
     return no === undefined ? [] : [{ no, text: row.text }]
   })
-  if (source.length === 0) return new Map<number, CodeToken[]>()
-  const highlighted = highlightLines(path, source.map(line => line.text))
+  if (source.length === 0) return new Map<number, HighlightSpan[]>()
+  const highlighted = highlight(source.map(line => line.text).join('\n'))
   if (highlighted === undefined) return undefined
-  return new Map(source.map((line, index): [number, CodeToken[]] => [line.no, highlighted[index] ?? []]))
+  return new Map(source.map((line, index): [number, HighlightSpan[]] => [line.no, highlighted[index] ?? []]))
 }
 
 /** Old- and new-side token runs for one hunk. */
-function hunkHighlights(hunk: VcsHunk, path: string): HunkHighlights {
+function hunkHighlights(hunk: VcsHunk, highlight: CodeHighlighter): HunkHighlights {
   const rows = hunkRows(hunk)
-  return { old: highlightedSide(rows, 'old', path), new: highlightedSide(rows, 'new', path) }
+  return { old: highlightedSide(rows, 'old', highlight), new: highlightedSide(rows, 'new', highlight) }
 }
 
 /** The kind a paired row carries: a deletion or addition on either side, otherwise context. */
@@ -599,7 +588,8 @@ function TextDiff({
 }: TextDiffProps) {
   const note = noteOf(diff)
   const { hunks, truncated } = useMemo(() => renderedHunks(diff.hunks), [diff.hunks])
-  const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, diff.path)), [hunks, diff.path])
+  const highlight = useCodeHighlighter(languageForPath(diff.path))
+  const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, highlight)), [hunks, highlight])
   const rootRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const onHorizontalScroll = useHorizontalScrollFlag()
@@ -1154,9 +1144,10 @@ function TextDiff({
       if (targets.length === 0) return
       const source = sourceFor(targets[0].origin.side)
       const disabled = !canApply(source)
-      buttons.push(h('button', {
+      buttons.push(h(Button, {
         key: direction,
-        type: 'button',
+        variant: direction === 'stage' ? 'primary' : 'outline',
+        size: 'sm',
         className: 'vcs-diff-selection-btn',
         'data-stage-selection': direction,
         'aria-disabled': disabled || undefined,
@@ -1322,8 +1313,9 @@ export function FileDiff({
   } else if (state === 'error' || !isValidDiff(state)) {
     content = h('div', { className: 'vcs-diff-status' },
       h('span', null, t('diff.error')),
-      h('button', {
-        type: 'button',
+      h(Button, {
+        variant: 'outline',
+        size: 'sm',
         className: 'vcs-diff-retry',
         onClick: retry,
       }, t('diff.retry')))

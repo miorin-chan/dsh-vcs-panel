@@ -120,7 +120,7 @@ function ShaButton({ sha, t }: ShaButtonProps) {
     navigator.clipboard.writeText(sha).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
   }
   return (
-    <Button className="vcs-sha-button" onClick={copy} title={t(copied ? 'status.copied' : 'commit.copySha')} aria-label={t('commit.copySha')}>
+    <Button variant="ghost" className="vcs-sha-button" onClick={copy} title={t(copied ? 'status.copied' : 'commit.copySha')} aria-label={t('commit.copySha')}>
       <code>{shortSha(sha)}</code>
       {copied ? <CheckIcon /> : <CopyIcon />}
     </Button>

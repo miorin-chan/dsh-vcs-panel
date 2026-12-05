@@ -12,6 +12,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
+import { SearchIcon } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
 import { AllRepositoriesIcon, Chevron, IconButton, PaneResizer, SettingsIcon, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
@@ -786,6 +787,7 @@ export function OverviewPane({
           </IconButton>
         </div>
         <label className="vcs-overview-search">
+          <SearchIcon size={14} className="vcs-overview-search-icon" />
           <input
             ref={searchRef}
             type="search"

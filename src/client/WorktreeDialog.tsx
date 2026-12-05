@@ -3,6 +3,8 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ApiFailure, BranchesAnswer, WorktreeCreateMode, WorktreeCreateRequest } from './api.js'
 import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { errorMessage } from './format.js'
+import { StateDot } from './primitives.js'
+import { Button } from './ui.jsx'
 import type { WorktreeDialogRequest } from './useRepoActions.js'
 import { worktreeRefLabel } from './worktrees.js'
 
@@ -128,14 +130,16 @@ export function WorktreeDialog({
                 <option value="" disabled>{t('worktree.chooseBranch')}</option>
                 {branches.map(branch => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
               </DialogSelect>
-              {branchesStatus === 'loading' ? <p className="vcs-dialog-busy" role="status">{t('switch.loading')}</p> : null}
+              {branchesStatus === 'loading' ? (
+                <p className="vcs-dialog-busy" role="status"><StateDot state="ongoing" size={12} />{t('switch.loading')}</p>
+              ) : null}
               {branchesError !== null ? (
                 <div>
                   <p className="vcs-dialog-error" role="alert">{errorMessage(t, branchesError)}</p>
-                  <button type="button" className="vcs-button" onClick={() => {
+                  <Button variant="outline" size="sm" onClick={() => {
                     modeRef.current?.focus()
                     loadBranches()
-                  }}>{t('error.retry')}</button>
+                  }}>{t('error.retry')}</Button>
                 </div>
               ) : null}
               {branchesStatus === 'ready' && branches.length === 0 && !branchesTruncated

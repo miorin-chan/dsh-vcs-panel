@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Load the generated bundle with a stub module loader and React. */
-function loadBundle({ onEffect, reactOverrides } = {}) {
+function loadBundle({ onEffect, reactOverrides, primitives } = {}) {
   let registered
   new Function('window', readFileSync(new URL('../client.js', import.meta.url), 'utf8'))({
     __ModuleLoader__: {
@@ -15,6 +15,7 @@ function loadBundle({ onEffect, reactOverrides } = {}) {
     Component: class {},
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     Fragment: Symbol('Fragment'),
+    forwardRef: fn => Object.assign((props, ref) => fn(props, ref), { $$typeof: Symbol('forwardRef'), render: fn }),
     useCallback: fn => fn,
     useEffect: fn => onEffect?.(fn),
     useLayoutEffect: fn => fn(),
@@ -22,6 +23,7 @@ function loadBundle({ onEffect, reactOverrides } = {}) {
     memo: component => component,
     useRef: value => ({ current: value }),
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => undefined],
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     ...reactOverrides,
   }
   const jsxRuntime = {
@@ -32,6 +34,7 @@ function loadBundle({ onEffect, reactOverrides } = {}) {
   const plugin = registered.factory(name => {
     if (name === 'react') return react
     if (name === 'react/jsx-runtime') return jsxRuntime
+    if (name === '@deepseek-ai/dsh-client-ui-primitives' && primitives !== undefined) return primitives
     throw new Error(`unexpected require(${name})`)
   })
   return { plugin, registered }
@@ -550,9 +553,11 @@ test('the stylesheet hides the shipped changed-files card without touching the r
   assert.doesNotMatch(patch, /workspace-changes/u)
 })
 
-test('no component receives the reserved ref prop (React 18 drops it)', () => {
-  // DSH ships React 18: a function component receives no "ref" prop there, so
+test('no function component receives the reserved ref prop (React 18 drops it)', () => {
+  // DSH ships React 18: a plain function component receives no "ref" prop there, so
   // <Badge ref={value}> would render the badge with undefined and crash.
+  // ForwardRef primitives explicitly forward ref to their underlying DOM element.
+  const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput'])
   const files = []
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -566,6 +571,7 @@ test('no component receives the reserved ref prop (React 18 drops it)', () => {
   for (const path of files) {
     const source = readFileSync(path, 'utf8')
     for (const match of source.matchAll(/<([A-Z][A-Za-z0-9_]*)\b[^>]*?\sref=\{/gsu)) {
+      if (FORWARD_REF_COMPONENTS.has(match[1])) continue
       offenders.push(`${path}: <${match[1]} ref={...}>`)
     }
   }
@@ -694,7 +700,7 @@ test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, 
   // Diff horizontal scrollbars stay overflow-x: auto (no layout jump) and reveal thumb only on hover or scroll.
   assert.match(diffCss, /\.vcs-diff-column \{[\s\S]*?overflow-x: auto;/u)
   assert.doesNotMatch(diffCss, /\.vcs-diff-column \{[\s\S]*?overflow-x: scroll;/u)
-  assert.match(diffCss, /--vcs-diff-scrollbar: transparent;/u)
+  assert.match(diffCss, /--dsh-scrollbar-thumb: transparent;/u)
   assert.match(diffCss, /\.vcs-diff-body\[data-h-scrolling\]/u)
 
   // Hunk headers stay pinned to the visible card width so focusing a wide diff never scrolls off-gutter.
@@ -915,4 +921,35 @@ test('VcsTabTitle subscribes to live snapshots and switches between single-repo,
   const afterDisposeRenders = renders
   bodyProps.onTitleChange({ mode: 'empty' })
   assert.equal(renders, afterDisposeRenders)
+})
+
+test('styles follow DSH elevation tokens, round corner shapes, and defensive runtime primitives contract', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-renderer'))
+
+  const shellCss = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8')
+  const diffCss = readFileSync(new URL('../src/client/diff/FileDiff.css', import.meta.url), 'utf8')
+  assert.doesNotMatch(shellCss, /--dsw-alias-shadow/u)
+  assert.doesNotMatch(diffCss, /--dsw-alias-shadow/u)
+
+  // Every 50% circle and 999px pill overrides DSH's global superellipse(1.5) with corner-shape: round.
+  const blocks = [...shellCss.replace(/\/\*[\s\S]*?\*\//gu, '').matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
+  const roundRules = blocks.filter(([, , body]) => /border-radius:\s*(?:50%|999px)\s*;/u.test(body))
+  assert.ok(roundRules.length >= 10)
+  for (const [, selector, body] of roundRules) {
+    assert.match(body, /corner-shape:\s*round\s*;/u, `missing corner-shape: round on ${selector.trim()}`)
+  }
+
+  // The built client bundle loads cleanly both when DSH seeds ui-primitives and when require throws.
+  const withoutPrimitives = loadBundle()
+  assert.equal(typeof withoutPrimitives.plugin.apply, 'function')
+  const withPrimitives = loadBundle({
+    primitives: {
+      Button: ({ children, ...rest }) => ({ type: 'dsh-button', props: { ...rest, children } }),
+      languageForPath: path => (path.endsWith('.ts') ? 'typescript' : undefined),
+    },
+  })
+  assert.equal(typeof withPrimitives.plugin.apply, 'function')
+  const bundleText = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(bundleText, /@deepseek-ai\/dsh-client-ui-primitives/u)
 })
