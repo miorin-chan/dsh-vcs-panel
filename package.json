@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-vcs-panel",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "license": "MIT",
   "publishConfig": {
     "access": "public"
@@ -21,7 +21,7 @@
     "jj"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "exports": {
     ".": "./index.js",
