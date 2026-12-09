@@ -1372,6 +1372,10 @@ const HAS_JJ_WORKSPACE_REMOVE = HAS_JJ && (() => {
   try { jj(tmpdir(), ['workspace', 'remove', '-h']); return true } catch { return false }
 })()
 
+const JJ_WORKSPACE_ADD_USES_IMMUTABLE_DEFAULT = HAS_JJ_WORKSPACE_REMOVE && (() => {
+  try { return /revsets\.workspace-add/u.test(jj(tmpdir(), ['--no-pager', 'workspace', 'add', '--help'])) } catch { return false }
+})()
+
 for (const kind of ['jujutsu', 'colocated']) {
   test(`Jujutsu ${kind} lifecycle creates, forgets, and safely removes workspaces`, { skip: !HAS_JJ_WORKSPACE_REMOVE }, async t => {
     const { source, scratch, ctx } = lifecycleFixture(t, kind)
@@ -1383,10 +1387,18 @@ for (const kind of ['jujutsu', 'colocated']) {
     const scope = { sessionId: 'source', repo: source }
     const run = body => lifecycleRequest(handlers, scope, body)
     const forgotten = join(source, 'forgotten')
+    const defaultWorkspace = join(scratch, 'default-parent')
     const removed = join(scratch, 'removed')
+    const expectedDefaultParent = JJ_WORKSPACE_ADD_USES_IMMUTABLE_DEFAULT
+      ? jj(source, ['--ignore-working-copy', 'log', '--no-graph', '-r', 'heads(::@ & immutable())', '-T', 'commit_id'])
+      : head
     assert.deepEqual(await run({ action: 'create', path: 'forgotten', name: 'review', revision: head }), { status: 200, path: forgotten })
     assert.equal(jj(forgotten, ['--ignore-working-copy', 'log', '--no-graph', '-r', '@-', '-T', 'commit_id']), head)
-    assert.deepEqual(await run({ action: 'create', path: '../removed' }), { status: 200, path: removed })
+    assert.deepEqual(await run({ action: 'create', path: '../default-parent' }), { status: 200, path: defaultWorkspace })
+    assert.equal(jj(defaultWorkspace, ['--ignore-working-copy', 'log', '--no-graph', '-r', '@-', '-T', 'commit_id']), expectedDefaultParent)
+    assert.deepEqual(await run({ action: 'remove', worktree: defaultWorkspace, expectedName: 'default-parent' }), { status: 200, path: defaultWorkspace })
+    assert.throws(() => accessSync(defaultWorkspace), { code: 'ENOENT' })
+    assert.deepEqual(await run({ action: 'create', path: '../removed', revision: head }), { status: 200, path: removed })
     assert.equal(jj(removed, ['--ignore-working-copy', 'log', '--no-graph', '-r', '@-', '-T', 'commit_id']), head)
     const listing = await call(handlers.repositories, route('/api/vcs.repositories', scope))
     const repository = listing.body.repositories[0]
@@ -2498,7 +2510,7 @@ function jjWorkspaceFixture(t) {
   writeFileSync(join(source, 'tracked.txt'), 'base\n')
   jj(source, ['describe', '-m', 'parent'])
   jj(source, ['new', '-m', 'source work'])
-  const add = (path, name) => jj(source, ['workspace', 'add', '--name', name, '-m', name, path])
+  const add = (path, name) => jj(source, ['workspace', 'add', '--name', name, '-r', '@-', '-m', name, path])
   add(linked, 'review preview')
   const worktreeSessions = new Map([
     ['source', { header: { cwd: source } }],
